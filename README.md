@@ -1,6 +1,6 @@
 # 🎙️ VoiceOps — AI Voice Receptionist (Agentic AI)
 
-> **An autonomous voice agent that answers calls in-browser (no phone/ID needed), books appointments, answers FAQs via RAG, and logs leads to CRM — with Groq inference + Orpheus natural voice. Built for resume & production demo.**
+> **An autonomous voice agent that answers calls in-browser, books appointments, answers FAQs via RAG, and logs leads to CRM — with Groq inference + Orpheus natural voice.**
 
 [![Demo](https://img.shields.io/badge/Demo-Live-success)](http://localhost:8000) [![Groq](https://img.shields.io/badge/LLM-Groq%20%7C%20qwen%203.8%2027B-orange)](https://console.groq.com) [![TTS](https://img.shields.io/badge/TTS-Groq%20Orpheus%20autumn-pink)](https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english) [![Agentic](https://img.shields.io/badge/Type-Agentic%20AI-purple)]() [![Latency](https://img.shields.io/badge/P95-1.1s-blue)]()
 
@@ -170,8 +170,6 @@ PYTHONPATH="." python eval/test_calls.py
 ### 📦 Tech Stack
 
 `Python 3.11, FastAPI, Groq (qwen/qwen3.8-27b 800tok, Orpheus autumn), OpenAI (fallback), Web Speech API (en-IN), Qdrant/Chroma, MCP, Twilio (optional), Docker-ready`
-
-**Built for:** Agentic AI Engineer portfolio — demonstrates Production RAG, Tool Use, Voice AI, MCP, and Hybrid LLM (hottest skills 2026). Cloners can run `MOCK_MODE=true` with zero keys.
 
 ---
 
