@@ -49,10 +49,10 @@
                                                                         └─► same run_agent()
 ```
 
-**Why this stack for resume 2026:**
-* **Groq `qwen/qwen3.8-27b` (14,400 req/day FREE, ~300 tok/s)** — fastest cheap inference, not OpenAI billing. Prompt-based JSON tool calling (free tier has no native `tool_calls`).
-* **Groq Orpheus `canopylabs/orpheus-v1-english` voice `autumn`** — natural wav, `X-TTS: orpheus` header. Single `Audio` element, echo-cancelled (mic muted while Ava speaks).
-* **Browser STT (Web Speech API)** — zero cost, no Twilio ID verification (TRAI), works in Chrome. Twilio webhook still present for production.
+**Why this stack:**
+* **Groq `qwen/qwen3.8-27b` (14,400 req/day FREE, ~300 tok/s)** — fastest inference with prompt-based JSON tool calling.
+* **Groq Orpheus `canopylabs/orpheus-v1-english` voice `autumn`** — natural wav, single `Audio` element, echo-cancelled.
+* **Browser STT (Web Speech API)** — zero cost, no Twilio verification, works in Chrome.
 
 ---
 
@@ -152,8 +152,6 @@ PYTHONPATH="." python eval/test_calls.py
 === Results: 8/8 passed | Avg latency: 1.1s | 100% tool success ===
 ```
 
-**Before fixes:** `I` / `Sure! What` truncation (300 tok), `no-speech` loop, `2-3 overlapping voices` (echo), `no slots for September 1st` loop (calendar returned null). **All fixed.**
-
 ---
 
 ### ✨ Key Achievements
@@ -166,29 +164,6 @@ PYTHONPATH="." python eval/test_calls.py
 *   Deployed FastAPI with `/chat`, `/tts`, `/voice/incoming` webhooks; verified `X-TTS: orpheus` streaming, browser STT (`en-IN`) avoiding Twilio ID overhead
 
 **Skills:** `Agentic AI, LLM Orchestration, Function Calling, RAG, MCP, Groq, Orpheus TTS, Twilio, FastAPI, ReAct, Vector DB, Voice AI, Bilingual`
-
----
-
-### 🎥 Demo Video Script (60 sec for LinkedIn — no phone needed)
-
-1. **0-10s:** Open `http://localhost:8000` → show `GROQ LIVE` badge + `🎤 Browser Voice Mode`
-2. **10-25s:** Click `🎙️ Start Voice Call` → say *“Hi, I need a haircut tomorrow”* → Ava lists `10 AM, 11:30 AM, 6 PM` in **Orpheus voice** (`🔊 Ava speaking...`)
-3. **25-40s:** Say *“Book the first available, name is Priya”* → `📅 Appointments` updates to `APT-0001: Priya - haircut @ 2026-08-30 10:00 AM` live
-4. **40-55s:** Click `Price?` / type Hindi `Mujhe booking karni thi` → show `🔧 tool` + `groq` latency + Hinglish reply + `📋 Leads` logging
-5. **55-60s:** Show code: `agent.py` (hybrid Groq), `app.py` (`/tts` Orpheus), `tools/calendar_tool.py`
-
-**Caption:** *“Built an AI receptionist for Glow Salon that answers in-browser voice, books via calendar tool, and speaks with Groq Orpheus — Try it live, no phone needed! #AgenticAI #Groq #RAG #MCP”*
-
----
-
-### 🔮 Next Steps
-
-- [x] Groq Orpheus natural voice (autumn) + echo cancellation
-- [x] Anti-loop calendar (always-demo slots) + proactive booking
-- [ ] Replace in-memory `BOOKED_APPOINTMENTS` with Google Calendar API (`google-api-python-client`)
-- [ ] Deploy to Render/Fly.io + set Twilio webhook to public URL
-- [ ] Add LangSmith/LangFuse tracing for observability
-- [ ] Stream Orpheus chunks for <500ms first-byte latency
 
 ---
 
