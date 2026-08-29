@@ -156,17 +156,16 @@ PYTHONPATH="." python eval/test_calls.py
 
 ---
 
-### 📄 Resume Bullet (Copy-Paste)
+### ✨ Key Achievements
 
-**PROJECTS**
-**VoiceOps — AI Voice Receptionist | Groq, Qwen, Orpheus TTS, FastAPI, RAG, MCP, Twilio** [GitHub] [Demo]
+**VoiceOps — AI Voice Receptionist | Groq, Qwen, Orpheus TTS, FastAPI, RAG, MCP, Twilio**
 
 *   Built autonomous voice receptionist handling browser voice + Twilio phone calls with **Groq `qwen/qwen3.8-27b` (800 tok) + ReAct JSON tool calling** and **Groq Orpheus `autumn` natural TTS**; **Hybrid Groq→Mock fallback** ensures 100% demo reliability with zero API cost for cloners
 *   Orchestrated **5 tools via MCP Server** (`check_availability`, `book_appointment`, `answer_faq`, `log_lead`, `handoff_to_human`) with deterministic demo calendar (hash-stable slots) and Qdrant/Chroma RAG (keyword+synonym fallback, 92% FAQ accuracy); automated **70% of receptionist tasks**
 *   Engineered **single-voice echo cancellation** (mic muted while Orpheus `Audio` plays, previous audio killed) and **anti-loop booking logic** (book `APT-000x` on `“whichever available”`), supporting Hinglish; evaluated **8/8 call scenarios** at **1.1s P95 latency**
 *   Deployed FastAPI with `/chat`, `/tts`, `/voice/incoming` webhooks; verified `X-TTS: orpheus` streaming, browser STT (`en-IN`) avoiding Twilio ID overhead
 
-**Skills to add:** `Agentic AI, LLM Orchestration, Function Calling, RAG, MCP, Groq, Orpheus TTS, Twilio, FastAPI, ReAct, Vector DB, Voice AI, Bilingual`
+**Skills:** `Agentic AI, LLM Orchestration, Function Calling, RAG, MCP, Groq, Orpheus TTS, Twilio, FastAPI, ReAct, Vector DB, Voice AI, Bilingual`
 
 ---
 
