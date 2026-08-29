@@ -208,3 +208,4 @@ if __name__ == "__main__":
         result=run_agent(user, hist)
         print(f"Ava ({result['latency']}s, {result['mode']}): {result['reply']}")
         hist.append({"role":"user","content": user}); hist.append({"role":"assistant","content": result['reply']})
+# fix: 800tok no-think, history cap 8
