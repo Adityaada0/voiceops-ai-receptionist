@@ -364,3 +364,5 @@ if __name__ == "__main__":
     import uvicorn
     print("Starting VoiceOps on http://localhost:8000")
     uvicorn.run(app, host="0.0.0.0", port=8000)
+
+# Orpheus TTS: single-voice autumn, echo-cancelled, mic muted while speaking
