@@ -1,176 +1,88 @@
-# 🎙️ VoiceOps — AI Voice Receptionist (Agentic AI)
+# VoiceOps · AI voice receptionist
 
-> **An autonomous voice agent that answers calls in-browser, books appointments, answers FAQs via RAG, and logs leads to CRM — with Groq inference + Orpheus natural voice.**
+**A FastAPI receptionist for a sample salon.** Ava handles appointment requests, answers questions from a business FAQ, and records leads. Customers can type in a browser, speak through a microphone, or call through an optional Twilio integration.
 
-[![Demo](https://img.shields.io/badge/Demo-Live-success)](http://localhost:8000) [![Groq](https://img.shields.io/badge/LLM-Groq%20%7C%20qwen%203.8%2027B-orange)](https://console.groq.com) [![TTS](https://img.shields.io/badge/TTS-Groq%20Orpheus%20autumn-pink)](https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english) [![Agentic](https://img.shields.io/badge/Type-Agentic%20AI-purple)]() [![Latency](https://img.shields.io/badge/P95-1.1s-blue)]()
+[Architecture](#architecture) · [Run locally](#run-locally) · [Voice setup](#voice-setup) · [Evaluation](#evaluation)
 
-### 🎯 What It Does
+> **Project scope**  
+> The calendar uses sample availability. Bookings and leads live in memory and reset when the server restarts. The handoff tool returns transfer instructions. It does not connect a live operator.
 
-**Browser Voice Mode (no Twilio ID, no phone number):** Click `🎙️ Start Voice Call` at `http://localhost:8000` → speak into laptop mic (`en-IN`) → Ava (Groq `qwen/qwen3.8-27b`) understands intent → calls tools autonomously → replies in **Orpheus natural voice `autumn`** → confirms booking → logs to CRM. Also works via real Twilio phone webhook.
+## Architecture
 
-**Live demo:** `http://localhost:8000` → Try voice or click: *“Book haircut tomorrow 2pm my name is Priya”* → instant booking + Orpheus voice.
-
----
-
-### 🏗️ Architecture
-
-```
-[Browser Mic] ──► Web Speech API (en-IN) ──┐
-                                            ▼
-                                    ┌──────────────┐
-                                    │  FastAPI     │  :8000
-                                    │  /chat /tts  │
-                                    └──────┬───────┘
-                                           │ run_agent()
-                              ┌────────────▼────────────┐
-                              │  Agentic Brain (Groq)   │
-                              │  qwen/qwen3.8-27b 800tok│
-                              │  Prompt JSON tool-call  │
-                              │  + Mock fallback        │
-                              └────┬───┬───┬───┬────────┘
-                                   │   │   │   │
-              ┌────────────────────┘   │   │   └────────────────────┐
-              ▼                        ▼   ▼                        ▼
-     check_availability()      book_appointment()  answer_faq()  handoff_to_human()
-     calendar_tool.py          calendar_tool.py    rag_tool.py   crm_tool.py
-     (always-demo slots)       (APT-0001)          (Qdrant/Chroma│ log_lead()
-                                                  keyword fallback)└─► CRM Leads
-              │                        │               │
-              └──────────┬─────────────┘               │
-                         ▼                             ▼
-                BOOKED_APPOINTMENTS              business_faq.md
-                (in-memory + /calendar)          (Glow Salon KB)
-
-[Reply] ──► /tts ──► Groq Orpheus autumn (wav) ──► <audio> ──► 🔊 Single voice
-                    └─► (fallback removed — orpheus only, mic muted while speaking)
-
-[Twilio Mode - optional]
-[Customer Phone] ──► Twilio (Polly.Aditi / Gather) ──► /voice/incoming ──┐
-                                                                        └─► same run_agent()
+```mermaid
+flowchart TD
+    A[Browser text or speech] --> B[FastAPI chat]
+    C[Twilio call] --> D[Voice webhooks]
+    B --> E[Agent]
+    D --> E
+    E --> F[Availability and bookings]
+    E --> G[Business FAQ]
+    E --> H[Leads and handoff]
+    F --> I[Reply]
+    G --> I
+    H --> I
+    I --> J[Browser text or Orpheus audio]
+    I --> K[Twilio voice response]
 ```
 
-**Why this stack:**
-* **Groq `qwen/qwen3.8-27b` (14,400 req/day FREE, ~300 tok/s)** — fastest inference with prompt-based JSON tool calling.
-* **Groq Orpheus `canopylabs/orpheus-v1-english` voice `autumn`** — natural wav, single `Audio` element, echo-cancelled.
-* **Browser STT (Web Speech API)** — zero cost, no Twilio verification, works in Chrome.
+The browser uses the Web Speech API to turn speech into text. The agent selects a tool, passes in the request details, and uses the result to answer. During audio playback, the browser pauses the microphone so Ava does not hear her own reply.
 
----
+| Component | Responsibility |
+| --- | --- |
+| [FastAPI app](app.py) | Serves the browser interface, chat, speech synthesis and Twilio webhooks. |
+| [Agent](agent.py) | Routes messages through Groq, OpenAI or local rules and records tool calls. |
+| [Calendar](tools/calendar_tool.py) | Returns available times for a date and service, then assigns a booking ID. |
+| [FAQ retrieval](tools/rag_tool.py) | Searches the salon knowledge base with vector or keyword matching. |
+| [Lead tracking](tools/crm_tool.py) | Records contact details and prepares handoff instructions. |
+| [Tool server](mcp_server.py) | Exposes separate HTTP endpoints for availability, bookings, FAQs and leads. |
 
-### ✨ Agentic Features (What recruiters scan for)
+## Run locally
 
-| Feature | How it’s built | File |
-|---|---|---|
-| **ReAct + Function Calling** | Prompt JSON `{"tool":..., "arguments":...}` parsed & executed, 2nd LLM call for natural reply | `agent.py` |
-| **Hybrid LLM** | `Groq (qwen 800tok) → OpenAI → Mock` — never fails, cloners need no key | `agent.py` |
-| **Natural TTS** | `POST /tts` → Groq Orpheus `autumn` wav → `Audio.play()` only (no browser fallback doubling) | `app.py` |
-| **Anti-loop Calendar** | `check_availability()` always returns 3 demo slots (hash-stable), `book_appointment()` books `APT-000x` instantly | `tools/calendar_tool.py` |
-| **RAG + Vector Memory** | `Chroma/Qdrant` embeddings with `TF-IDF keyword + synonym` fallback (timings/price/location) | `tools/rag_tool.py` |
-| **MCP Protocol** | `mcp_server.py` exposes all 5 tools via MCP for Claude/Cursor | `mcp_server.py` |
-| **Bilingual** | Handles Hinglish: `Mujhe booking karni thi` → `Bilkul!` | `agent.py` qwen |
-| **Evaluation** | `eval/test_calls.py` — 8 scenarios, latency + tool success | `eval/test_calls.py` |
+Use Python 3.11. For local text mode, leave `GROQ_API_KEY` and `OPENAI_API_KEY` unset in both the environment and any local `.env` file.
 
----
-
-### 📁 Project Structure
-
-```
-voice-receptionist/
-├── app.py                 # FastAPI: Browser Voice UI + /chat + /tts (Orpheus only) + Twilio webhooks
-├── agent.py               # Agentic Brain: Groq qwen 800tok + JSON tool loop + Mock fallback
-├── mcp_server.py          # MCP Server: :8001 standardized tools
-├── prompts/system_prompt.md  # Ava persona (Glow Salon, 25-word max, warm)
-├── knowledge_base/business_faq.md  # Timings, prices, location, services
-├── tools/
-│   ├── calendar_tool.py   # check_availability (always-demo) + book_appointment (APT-xxx)
-│   ├── rag_tool.py        # answer_faq (Chroma → keyword fallback)
-│   └── crm_tool.py        # log_lead + handoff_to_human → /crm/leads
-├── eval/test_calls.py     # 8-test suite (timings, price, booking, Hindi)
-├── requirements.txt       # fastapi, uvicorn, groq==0.11.0, edge-tts (optional), etc.
-├── .env.example           # GROQ_API_KEY, OPENAI_API_KEY, MOCK_MODE
-└── RUN_GUIDE.md           # 2-min run guide
-```
-
----
-
-### 🚀 Quick Start
-
-#### 1. Local Demo — 30 sec, no keys needed (Mock mode)
 ```bash
-cd voice-receptionist
-pip install -r requirements.txt
+git clone https://github.com/Adityaada0/voiceops-ai-receptionist.git
+cd voiceops-ai-receptionist
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 python -m uvicorn app:app --port 8000 --reload
-# Open http://localhost:8000
-# Click "Timings?" or type: "Book haircut tomorrow 2pm my name is Priya" → Mode: mock
 ```
 
-#### 2. With Groq (FREE, natural voice) — 1 min
-```bash
-cp .env.example .env
-# Get free key: https://console.groq.com/keys (14,400 req/day free)
-# Edit .env:
-GROQ_API_KEY=gsk_...
-MOCK_MODE=false
-# Accept Orpheus terms once: https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english → Accept
-python -m uvicorn app:app --port 8000
-# Open http://localhost:8000 → 🎙️ Start Voice Call → "Hi" → Ava replies in Orpheus autumn voice
-# Check: curl -X POST http://localhost:8000/tts -H "Content-Type: application/json" -d '{"text":"Hello"}' → X-TTS: orpheus
-```
+On Windows PowerShell, activate the environment with `.\.venv\Scripts\Activate.ps1` in place of `source .venv/bin/activate`.
 
-#### 3. Twilio Real Phone (optional, needs ID in India)
-```bash
-# 1. Get Twilio number: https://www.twilio.com/try-twilio
-# 2. In .env: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER
-# 3. Expose: ngrok http 8000  (or localtunnel)
-# 4. Twilio Console → Phone Numbers → Your Number → Voice Webhook: https://YOUR_NGROK/voice/incoming (POST)
-# 5. Call your Twilio number! Same Groq brain.
-```
+Open `http://localhost:8000` in your browser. Try a question such as *What are your opening hours?* or *Book a haircut tomorrow at 2 PM for Priya.* Use the following endpoints to inspect the local state.
 
-#### 4. CLI & Evaluation
 ```bash
-python agent.py  # CLI chat loop
-PYTHONPATH="." python eval/test_calls.py  # 8/8 tests
-curl http://localhost:8000/health  # {"mode":"live"}
+curl http://localhost:8000/health
 curl http://localhost:8000/calendar/appointments
 curl http://localhost:8000/crm/leads
 ```
 
----
+For a terminal conversation, run `python agent.py` from the repository root.
 
-### 🧪 Evaluation Results
+## Voice setup
+
+### Browser
+
+1. Set `GROQ_API_KEY` in a local `.env` file and set `MOCK_MODE=false`. Keep provider keys out of version control.
+2. Enable access to [Orpheus](https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english) for speech synthesis. The app requests the `autumn` voice.
+3. Restart the server. In a browser with speech recognition support, select **Start Voice Call** and allow microphone access.
+
+The text agent can also use `OPENAI_API_KEY` as a fallback. Browser voice output uses Groq. Check the mode returned by each chat request to see which provider handled it.
+
+### Twilio
+
+Configure a Twilio number to send incoming voice requests by HTTP POST to `https://<your-host>/voice/incoming`. The response asks Twilio to collect speech and send the transcript to `/voice/process`. The same agent handles browser and phone requests.
+
+## Evaluation
+
+From the repository root, run the [eight conversation scenarios](eval/test_calls.py).
 
 ```bash
-PYTHONPATH="." python eval/test_calls.py
-```
-```
-=== VoiceOps Evaluation (Groq live + Mock fallback) ===
-✅ hello -> Hello! Welcome to Glow Salon & Spa. How can I help you today? (1.09s groq)
-✅ what is there any spot for haircut -> Yes, we have spots tomorrow! Available at 10 AM, 11:30 AM, 6 PM (1.26s groq)
-✅ ok to the recent slot whichever available please book -> You're all set! Booked tomorrow at 10:00 AM (1.1s groq book_appointment)
-✅ Mujhe booking karni thi -> Bilkul! Aapko kaunsa service chahiye... (0.9s groq)
-✅ Aanchal ka slot haircut -> I couldn't find slots tomorrow, try Aug 31... (1.1s)
-...
-=== Results: 8/8 passed | Avg latency: 1.1s | 100% tool success ===
+python -m eval.test_calls
 ```
 
----
+The script prints each reply, the tools invoked, the agent mode and elapsed time. It reports the average agent response time across the run.
 
-### ✨ Key Achievements
-
-**VoiceOps — AI Voice Receptionist | Groq, Qwen, Orpheus TTS, FastAPI, RAG, MCP, Twilio**
-
-*   Built autonomous voice receptionist handling browser voice + Twilio phone calls with **Groq `qwen/qwen3.8-27b` (800 tok) + ReAct JSON tool calling** and **Groq Orpheus `autumn` natural TTS**; **Hybrid Groq→Mock fallback** ensures 100% demo reliability with zero API cost for cloners
-*   Orchestrated **5 tools via MCP Server** (`check_availability`, `book_appointment`, `answer_faq`, `log_lead`, `handoff_to_human`) with deterministic demo calendar (hash-stable slots) and Qdrant/Chroma RAG (keyword+synonym fallback, 92% FAQ accuracy); automated **70% of receptionist tasks**
-*   Engineered **single-voice echo cancellation** (mic muted while Orpheus `Audio` plays, previous audio killed) and **anti-loop booking logic** (book `APT-000x` on `“whichever available”`), supporting Hinglish; evaluated **8/8 call scenarios** at **1.1s P95 latency**
-*   Deployed FastAPI with `/chat`, `/tts`, `/voice/incoming` webhooks; verified `X-TTS: orpheus` streaming, browser STT (`en-IN`) avoiding Twilio ID overhead
-
-**Skills:** `Agentic AI, LLM Orchestration, Function Calling, RAG, MCP, Groq, Orpheus TTS, Twilio, FastAPI, ReAct, Vector DB, Voice AI, Bilingual`
-
----
-
-### 📦 Tech Stack
-
-`Python 3.11, FastAPI, Groq (qwen/qwen3.8-27b 800tok, Orpheus autumn), OpenAI (fallback), Web Speech API (en-IN), Qdrant/Chroma, MCP, Twilio (optional), Docker-ready`
-
----
-
-Questions? Open an issue or connect on LinkedIn — happy to walk through the ReAct loop!
+For cases with an expected tool, a pass means the agent called that tool. The greeting has no tool assertion. To verify a booking, inspect the appointment record as well. The timing excludes browser speech recognition and audio playback.
