@@ -39,6 +39,31 @@ longer, especially the first time the model loads. **Stop audio** discards
 pending playback but does not interrupt computation already running on the server.
 If Heart cannot load, the page tries an installed English voice.
 
+## Optional offline language model
+
+The local assistant looks up direct matches first. If a salon question is unclear,
+Qwen2.5 0.5B Instruct can suggest a topic for the FAQ. The answer comes from the
+salon's Markdown file. The model cannot write appointments, confirm bookings,
+or generate policies. It can still misunderstand a question.
+
+Install once in the main environment on Windows with Python 3.11 or newer.
+
+```powershell
+uv pip install --only-binary llama-cpp-python --index https://abetlen.github.io/llama-cpp-python/whl/cpu llama-cpp-python==0.3.38
+python setup_llm.py
+```
+
+The setup script verifies the SHA-256 of the [Q4_K_M model](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_k_m.gguf)
+and stores it under models. Restart VoiceOps. Look for **Qwen FAQ** in local mode.
+Ask "How late can I come in?" or "Could you come to my apartment?".
+The first model request takes longer to load. Set `VOICEOPS_LLM=off` before
+launch to use keywords only. If the package or weights are missing, that fallback
+is automatic.
+
+Run `python -m eval.intent_check` and `python -m eval.intent_check --new`
+to compare keyword-only and combined FAQ matching on two small development sets.
+These timings exclude speech recognition, playback and speech generation.
+
 ## Launch
 
 Run `python app.py` or double-click `start-local.cmd` on Windows. Open http://127.0.0.1:8000. The Windows launcher forces local mode. Stop with Ctrl+C.

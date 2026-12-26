@@ -11,7 +11,8 @@ from tools.spoken import spoken
 
 WEEK = "monday tuesday wednesday thursday friday saturday sunday".split()
 WHEN = re.compile(DAY.pattern + r"|\b(?:" + "|".join(WEEK) + r")\b")
-NOT_NAMES = IGNORE.union(HOURS, WEEK, {"at", "in", "an", "any", "another", "some"})
+NOT_NAMES = IGNORE.union(HOURS, WEEK, {"at", "in", "an", "any", "another", "some",
+                                     "new", "first", "customers", "newcomers"})
 
 
 def resolve_day(value):
@@ -57,6 +58,8 @@ def respond(turn: Turn):
     days = [match[0] for match in WHEN.finditer(msg)]
     times = list(CLOCK.finditer(msg))
     names = [n for n in NAME.findall(msg) if n not in NOT_NAMES]
+    if not (services or days or times or draft.service) and not re.search(r"\b(my name is|i'm|i am|this is)\b", msg):
+        names = []
     if max(map(len, (services, days, times, names))) > 1 or "day after tomorrow" in msg:
         draft.pending = False
         return answer("Please give me one choice at a time.")

@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request, Form
 from fastapi.responses import HTMLResponse, JSONResponse, Response, FileResponse
 from fastapi.concurrency import run_in_threadpool
 from pathlib import Path
-from tools import heart, speech
+from tools import heart, speech, understanding
 from tools.spoken import spoken
 from tools.conversation import Turn, respond
 import logging
@@ -149,6 +149,7 @@ def health():
     return {"status": "ok", "service": "VoiceOps Receptionist",
             "mode": "local" if local_mode() else "auto",
             "microphone": speech.available(),
+            "local_classifier": understanding.available(),
             "heart": heart.available(), "cloud_voice": cloud_voice()}
 
 

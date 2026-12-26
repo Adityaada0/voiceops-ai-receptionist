@@ -24,6 +24,9 @@ flowchart LR
   Text[Typed question] --> Chat
   Chat --> Router[Local intent rules]
   Router --> FAQ[Markdown FAQ]
+  FAQ -->|Unmatched question| Qwen[Optional offline Qwen topic classifier]
+  Qwen --> Lookup[Look up accepted topic in Markdown]
+  Lookup --> Reply
   Router --> DB[SQLite calendar]
   Router --> Leads[In-memory callbacks]
   FAQ --> Reply[Text, Kokoro Heart or system voice]
@@ -31,7 +34,7 @@ flowchart LR
   Leads --> Reply
 ```
 
-[Local routing](tools/local_router.py) handles a small English vocabulary. [Calendar rules](tools/calendar_tool.py) use the server clock and a fixed schedule. A database constraint allows one appointment per service, date and start time. It does not model staff, overlapping services or appointment durations. Callback requests expire when the process exits and do not trigger calls.
+[Local routing](tools/local_router.py) handles a small English vocabulary. An [optional local language model](tools/understanding.py) helps match unfamiliar questions to the salon FAQ. [Calendar rules](tools/calendar_tool.py) use the server clock and a fixed schedule. A database constraint allows one appointment per service, date and start time. It does not model staff, overlapping services or appointment durations. Callback requests expire when the process exits and do not trigger calls.
 
 ## Evaluation
 

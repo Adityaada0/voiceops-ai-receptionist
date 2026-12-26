@@ -1,6 +1,7 @@
 """Answer questions from the salon Markdown file, with optional cloud-assisted retrieval."""
 import os
 import re
+from tools import understanding
 
 KNOWLEDGE_BASE_PATH = os.path.join(os.path.dirname(__file__), "..", "knowledge_base", "business_faq.md")
 
@@ -71,7 +72,32 @@ def answer_faq(question: str):
     return local_answer(question)
 
 
+_TOPIC_HINTS = {
+    "hours": r"when|shut|closing|late|early|start|finish|until|time|tonight|evening|morning|night|weekend|weekdays?",
+    "address": r"salon|shop|directions?|reach|located|find|way|get there|metro|landmark|map",
+    "home service": r"home|house|flat|apartment|place|travel|come over|visit me|doorstep|residence|hotel",
+}
+
+
 def local_answer(question):
+    direct = keyword_answer(question)
+    if direct["source"] != "fallback":
+        return direct
+    if len(question.split()) < 2:
+        return direct
+    topic = understanding.classify(question)
+    # A model guess is only a lookup suggestion, never a new fact.
+    hint = _TOPIC_HINTS.get(topic)
+    if hint and not re.search(r"\b(?:" + hint + r")\b", question, re.I):
+        return direct
+    if topic:
+        result = keyword_answer(topic)
+        if result["source"] != "fallback":
+            return dict(result, source="local_qwen_faq")
+    return direct
+
+
+def keyword_answer(question):
     """Resolve aliases to lines from the same editable knowledge base."""
     aliases = {
         "timings": ("hours", "open", "close", "timing", "sunday"),
@@ -81,6 +107,10 @@ def local_answer(question):
         "first visit": ("offer", "discount"),
     }
     words = set(re.findall(r"[a-z]+", question.lower()))
+    if words.intersection({"park", "car", "vehicle", "cars", "bike"}):
+        words.add("parking")
+    if words.intersection({"dye", "dyeing", "colouring", "coloring"}):
+        words.add("color")
     if "colour" in words:
         words.add("color")
     if "walk-ins" in question.lower() or "walk-in" in question.lower():
