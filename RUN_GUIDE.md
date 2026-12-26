@@ -35,6 +35,23 @@ Run `python app.py` or double-click `start-local.cmd` on Windows. Open http://12
 
 The default database is voiceops.sqlite3 in the repository. Set VOICEOPS_DB to a separate database path to isolate a demo. Use the same time zone as the salon. The health endpoint reports local or auto mode, model installation and cloud voice configuration. It cannot check your microphone permission.
 
+## Compare offline voices
+
+This standalone experiment leaves the receptionist's voice unchanged. Download
+`kokoro-v1.0.int8.onnx` and `voices-v1.0.bin` from the
+[Kokoro ONNX release](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0)
+into `models/`. Run these commands from the project folder using Python 3.12 on Windows.
+
+```powershell
+uv venv --python 3.12 .venv/audition
+uv pip install --python .venv/audition/Scripts/python.exe kokoro-onnx==0.7.0 soundfile
+.venv/audition/Scripts/python.exe eval/audition.py
+```
+
+Open `models/Ava-voices.html` to compare all three voices. The clips use identical
+text and speed. The times in `models/audition.json` measure full line generation,
+excluding model load and playback. The first line includes warm-up.
+
 ## Optional external services
 
 Local mode ignores provider keys. Only set VOICEOPS_MODE=auto if you want to allow external processing and possible charges. The legacy requirements.txt targets Python 3.11. Use a separate environment for those dependencies. Set GROQ_API_KEY or OPENAI_API_KEY in your private environment. Auto mode can send messages and tool results to a provider, and Groq speech can receive replies. The browser still uses local Vosk for recording.
