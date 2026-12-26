@@ -21,6 +21,14 @@ def call(tool, **args):
     return {"tool_calls": [{"name": tool, "arguments": args}], "content": None}
 
 
+def clock_text(clock):
+    hour, minutes, period = clock.groups()
+    if hour in HOURS:
+        hour = HOURS.index(hour) + 1
+    minutes = "30" if minutes == "thirty" else minutes or "00"
+    return f"{int(hour)}:{minutes} {period.upper()}M"
+
+
 def route(message, history):
     msg = message.lower().strip()
     if re.search(r"\b(call me back|callback|call back)\b", msg):
@@ -65,12 +73,9 @@ def route(message, history):
         return reply("Please repeat the request with just one date in YYYY-MM-DD format.")
     if not clock or not (wants or followup) or re.search(r"\b(check|available|availability|slots?|can i|how|if)\b", msg):
         return call("check_availability", date=day, service=service)
-    hour, minutes, period = clock.groups()
-    if hour in HOURS:
-        hour = HOURS.index(hour) + 1
-    minutes = "30" if minutes == "thirty" else minutes or "00"
+    when = clock_text(clock)
     names = [n for n in NAME.findall(msg) if n not in IGNORE]
     if not names:
-        return reply(f"Please repeat the request with a name, like 'Book {service} on {day} at {hour}:{minutes} {period}m for Priya'.")
+        return reply(f"Please repeat the request with a name, like 'Book {service} on {day} at {when} for Priya'.")
     return call("book_appointment", name=names[-1].title(), date=day,
-                time=f"{hour}:{minutes} {period.upper()}M", service=service, phone="")
+                time=when, service=service, phone="")

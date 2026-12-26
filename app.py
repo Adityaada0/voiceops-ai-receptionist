@@ -8,6 +8,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, FileResponse
 from fastapi.concurrency import run_in_threadpool
 from pathlib import Path
 from tools import heart, speech
+from tools.spoken import spoken
+from tools.conversation import Turn, respond
 import logging
 from pydantic import BaseModel
 from dotenv import load_dotenv
@@ -34,7 +36,7 @@ def cloud_voice():
 
 @app.post("/tts")
 def tts(req: TTSReq):
-    text = req.text.strip()[:500]
+    text = spoken(req.text.strip()[:500])
     if not text:
         return JSONResponse({"error": "empty text"}, status_code=400)
     if not cloud_voice():
@@ -87,9 +89,15 @@ async def transcribe(request: Request):
         return JSONResponse({"error": "Check the Vosk installation and model."}, status_code=503)
 
 
+@app.post("/call/turn")
+def call_turn(turn: Turn):
+    return respond(turn)
+
+
 @app.post("/chat")
 def chat(req: ChatReq):
     result = run_agent(req.message, req.history)
+    result["speech"] = spoken(result["reply"])
     return result
 
 @app.get("/calendar/appointments")
@@ -123,7 +131,7 @@ async def voice_process(request: Request, SpeechResult: str = Form(None), From: 
     
     print(f"[VOICE] Caller ({phone}): {caller_speech}")
     result = run_agent(caller_speech)
-    reply = result["reply"][:400]  # Keep TwiML short
+    reply = spoken(result["reply"][:400])
     
     # Escape XML
     reply = reply.replace("&", "and").replace("<", "").replace(">", "")

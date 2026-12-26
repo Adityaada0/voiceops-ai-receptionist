@@ -3,6 +3,7 @@ from functools import lru_cache
 from importlib.util import find_spec
 from io import BytesIO
 from pathlib import Path
+import re
 from threading import Lock
 
 ROOT = Path(__file__).resolve().parents[1] / "models"
@@ -26,6 +27,8 @@ def engine():
 
 def render(text):
     import soundfile
+    # Heart pauses between dotted initials and pronounces plain "AM" like "I am".
+    text = re.sub(r"\b([ap])\.m\b", lambda m: "eigh em" if m[1] == "a" else "pee em", text)
     samples, rate = engine().create(text, voice="af_heart", lang="en-us", speed=1.0)
     buf = BytesIO()
     soundfile.write(buf, samples, rate, format="WAV", subtype="PCM_16")

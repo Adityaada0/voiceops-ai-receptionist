@@ -68,6 +68,33 @@ Open `models/Ava-voices.html` to compare all three voices. The clips use identic
 text and speed. The times in `models/audition.json` measure full line generation,
 excluding model load and playback. The first line includes warm-up.
 
+## Hands-free calls
+
+Start the server in local mode with Vosk installed. Select **Start hands-free call**
+and grant microphone access. Wait for **Listening** after each reply. A pause
+of about a second automatically sends your turn to the local server. The browser
+mutes the mic while Ava replies. Use **Stop audio** to interrupt her.
+
+Try this conversation with sample data.
+
+1. "I want a haircut on Monday."
+2. "Actually, make it a facial."
+3. Choose an offered time, for example "Ten thirty AM."
+4. "My name is Priya."
+5. Review the readback, then say "confirm booking" or "cancel".
+
+You can type corrections while the call is active. Choose **End call** to
+release the microphone and clear the pending request. Cancellation only clears
+the draft. It cannot reverse a saved appointment. Ordinary chat and manual
+Record still use the original direct-booking flow.
+
+The call assistant uses local English rules and a per-call draft. Weekday
+names mean their next occurrence. Say AM or PM explicitly. In noisy rooms,
+use manual Record to review the transcript first. The browser uses a simple
+volume threshold and limits each turn to about 15 seconds. No audio files
+are saved by the server. Run `node --test eval/call_ui.test.cjs` for the
+simulated microphone test.
+
 ## Optional external services
 
 Local mode ignores provider keys. Only set VOICEOPS_MODE=auto if you want to allow external processing and possible charges. The legacy requirements.txt targets Python 3.11. Use a separate environment for those dependencies. Set GROQ_API_KEY or OPENAI_API_KEY in your private environment. Auto mode can send messages and tool results to a provider, and Groq speech can receive replies. The browser still uses local Vosk for recording.
