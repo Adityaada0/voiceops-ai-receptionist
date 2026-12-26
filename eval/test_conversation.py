@@ -34,6 +34,37 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(spoken("12:05am to 01:45 P.M."), "twelve oh five a.m to one forty five p.m.")
         self.assertEqual(spoken("10:00, 13:00 PM, 9:60 PM, APT-0001"), "ten o'clock, 13:00 PM, 9:60 PM, APT-0001")
 
+    def test_spoken_dates(self):
+        for iso, expected in [
+            ("2026-12-29", "December twenty-ninth, twenty twenty six"),
+            ("2028-02-29", "February twenty-ninth, twenty twenty eight"),
+            ("2000-01-01", "January first, two thousand"),
+            ("2005-05-02", "May second, two thousand five"),
+            ("1999-10-03", "October third, nineteen ninety nine"),
+            ("2030-09-30", "September thirtieth, twenty thirty"),
+            ("2031-03-31", "March thirty-first, twenty thirty one"),
+        ]:
+            self.assertEqual(spoken(iso), expected)
+        unchanged = "2026-02-29, 2026-13-02, APT-2026-12-29, 2026-12-29T03:00"
+        self.assertEqual(spoken(unchanged), unchanged)
+
+    def test_dates_and_times_in_one_reply(self):
+        text = "Try 2026-12-29 at 10:00 PM or 2027-01-01 at 9:30 AM."
+        actual = spoken(text)
+        self.assertEqual(actual, "Try December twenty-ninth, twenty twenty six at ten p.m "
+                         "or January first, twenty twenty seven at nine thirty a.m.")
+        self.assertEqual(spoken(actual), actual)
+        with patch("tools.heart.available", return_value=True), patch(
+                "tools.heart.synthesize", return_value=b"wav") as synth:
+            self.client.post("/tts", json={"text": text})
+            synth.assert_called_once_with(actual)
+
+    def test_display_keeps_iso_date(self):
+        data = self.client.post("/chat", json={"message": "haircut slots on 2099-12-29"}).json()
+        self.assertIn("2099-12-29", data["reply"])
+        self.assertIn("December twenty-ninth", data["speech"])
+        self.assertNotIn("2099-12-29", data["speech"])
+
     def test_display_and_speech(self):
         data = self.client.post("/chat", json={"message": "opening hours"}).json()
         self.assertIn("10:00 AM", data["reply"])
