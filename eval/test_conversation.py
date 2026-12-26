@@ -30,6 +30,78 @@ class VoiceTests(unittest.TestCase):
     def appointments(self):
         return self.client.get("/calendar/appointments").json()
 
+    def test_mixed_microphone_opt_in(self):
+        with patch("tools.speech.available", return_value=True), patch(
+                "tools.speech.transcribe", return_value="kal subah") as transcribe:
+            response = self.client.post("/transcribe?mixed=true", content=b"12",
+                                        headers={"content-type": "application/octet-stream"})
+            self.assertEqual(response.json(), {"text": "kal subah"})
+            transcribe.assert_called_once_with(b"12", True)
+
+    def test_informal_haircut_conversation(self):
+        self.turn("hi")
+        self.turn("hmm, im looking for hair cut")
+        for question in ("whats the nearest slot u have", "whats the nearest closes date u can give"):
+            self.assertIn("next haircut", self.turn(question))
+            self.assertEqual(len(self.draft["offered"]), 1)
+            self.assertFalse(self.draft["time"])
+        self.turn("ok i want haircut on monday")
+        self.turn("hmm any thing between 11 to 2 pm")
+        self.assertEqual(self.draft["offered"], ["11:30 AM", "2:00 PM"])
+        self.assertFalse(self.draft["time"])
+        self.assertIn("first name", self.turn("11:30"))
+        self.assertIn("Aman", self.turn("Aman"))
+        self.assertIn("Did you mean", self.turn("conform"))
+        self.assertFalse(self.appointments())
+        self.turn("confirm booking")
+        self.assertIn("welcome", self.turn("and everthing is good"))
+        row, = self.appointments()
+        self.assertEqual((row["time"], row["name"]), ("11:30 AM", "Aman"))
+
+    def test_name_before_selection_keeps_both_options(self):
+        self.turn("haircut Monday between 11 and 2 pm")
+        self.turn("Aman")
+        self.assertEqual(self.draft["offered"], ["11:30 AM", "2:00 PM"])
+        self.assertFalse(self.draft["pending"])
+        self.assertIn("Aman", self.turn("do baje"))
+        self.assertEqual(self.draft["time"], "2:00 PM")
+
+    def test_switch_languages(self):
+        self.turn("mujhe hair cut chahiye")
+        self.assertIn("next haircut", self.turn("sabse jaldi slot kab milega"))
+        self.turn("how about monday")
+        self.turn("gyarah se do baje ke beech")
+        self.assertEqual(self.draft["offered"], ["11:30 AM", "2:00 PM"])
+        self.turn("pehla wala")
+        self.turn("mera naam Aman hai")
+        self.assertTrue(self.draft["pending"])
+        self.turn("haan confirm kar do")
+        self.assertEqual(self.appointments()[0]["name"], "Aman")
+
+    def test_hindi_transcript(self):
+        self.turn("मुझे सोमवार सुबह हेयरकट चाहिए।")
+        self.assertEqual(self.draft["offered"], ["10:00 AM", "11:30 AM"])
+        self.turn("साढ़े ग्यारह बजे")
+        self.turn("Aman")
+        self.assertTrue(self.draft["pending"])
+        self.turn("नहीं")
+        self.assertFalse(self.appointments())
+
+    def test_nearest_skips_unavailable_days(self):
+        with patch("tools.conversation.check_availability") as calendar:
+            calendar.side_effect = [{"available_slots": slots} for slots in
+                                    ([], ["6:00 PM"], ["11:30 AM", "2:00 PM"])]
+            self.turn("next available haircut between eleven and two pm")
+            self.assertEqual(calendar.call_count, 3)
+            self.assertEqual(self.draft["offered"], ["11:30 AM"])
+
+    def test_range_replaces_pending_time(self):
+        self.turn("haircut monday at 2pm for Sam")
+        self.assertIn("No openings", self.turn("between 12 pm and 1 pm"))
+        self.turn("confirm booking")
+        self.assertFalse(self.appointments())
+        self.assertIn("10:00 AM", self.turn("any time"))
+
     def test_clock(self):
         self.assertEqual(spoken("10:00 PM, 10:00 AM, 4:30 pm."), "ten p.m, ten a.m, four thirty p.m.")
         self.assertEqual(spoken("12:05am to 01:45 P.M."), "twelve oh five a.m to one forty five p.m.")

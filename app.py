@@ -72,9 +72,9 @@ def home():
 
 
 @app.post("/transcribe")
-async def transcribe(request: Request):
+async def transcribe(request: Request, mixed: bool = False):
     if not speech.available():
-        return JSONResponse({"error": "Install Vosk and its model first."}, status_code=503)
+        return JSONResponse({"error": "Install Vosk or Whisper and its model first."}, status_code=503)
     if request.headers.get("content-type") != "application/octet-stream":
         return JSONResponse({"error": "Expected 16 kHz mono PCM16."}, status_code=415)
     pcm = bytearray()
@@ -85,9 +85,11 @@ async def transcribe(request: Request):
     if not pcm or len(pcm) % 2:
         return JSONResponse({"error": "Invalid recording."}, status_code=400)
     try:
+        if mixed:
+            return {"text": await run_in_threadpool(speech.transcribe, bytes(pcm), True)}
         return {"text": await run_in_threadpool(speech.transcribe, bytes(pcm))}
     except (ImportError, OSError, RuntimeError):
-        return JSONResponse({"error": "Check the Vosk installation and model."}, status_code=503)
+        return JSONResponse({"error": "Check the speech recognizer installation and model."}, status_code=503)
 
 
 @app.post("/call/turn")
@@ -152,6 +154,8 @@ def health():
     return {"status": "ok", "service": "VoiceOps Receptionist",
             "mode": "local" if local_mode() else "auto",
             "microphone": speech.available(),
+            "multilingual": speech.multilingual(),
+            "english": speech.english(),
             "local_classifier": understanding.available(),
             "heart": heart.available(), "cloud_voice": cloud_voice()}
 

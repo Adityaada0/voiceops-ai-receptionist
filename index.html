@@ -43,6 +43,7 @@ article{max-width:100%;font-size:14px}
 </div>
 <form id="form"><input id="input" aria-label="Message" placeholder="Book a haircut tomorrow at 2 pm for Priya" required maxlength="500"><button type="submit">Send</button></form>
 <div class="row"><button id="mic" disabled>Record</button><button id="test" disabled>Test voice</button><label><input type="checkbox" id="speak"> Read replies aloud</label><button id="stop" hidden>Stop audio</button></div>
+<label id="mixedOption" hidden><input type="checkbox" id="mixed"> English + Hinglish mic (beta, slower)</label>
 <div id="status" role="status"></div>
 <small id="hint"></small>
 </section>
@@ -197,7 +198,7 @@ async function transcribe(chunks) {
   const ctx=new OfflineAudioContext(1,1,16000);
   const data=await ctx.decodeAudioData(await new Blob(chunks).arrayBuffer());
   const pcm=Int16Array.from(data.getChannelData(0),v=>Math.max(-1,Math.min(1,v))*32767);
-  return (await request('/transcribe',pcm.buffer)).json();
+  return (await request($('mixed').checked ? '/transcribe?mixed=true' : '/transcribe',pcm.buffer)).json();
 }
 function stopListening(s) {
   clearInterval(s.timer);
@@ -310,8 +311,14 @@ async function init() {
   if(config.mode==='local' && config.local_classifier) $('mode').textContent+=' · Qwen FAQ';
   $('mic').disabled=!config.microphone;
   $('call').disabled=!config.microphone || config.mode!=='local' || !window.MediaRecorder;
-  if($('call').disabled) $('callHint').textContent='Hands-free calls need local mode, Vosk and browser recording support.';
-  $('hint').textContent=config.microphone ? 'Voice input uses local Vosk. Review the transcript before sending.' : 'Text available. See the run guide to enable local voice input.';
+  if($('call').disabled) $('callHint').textContent='Hands-free calls need local mode, speech recognition and browser recording support.';
+  $('mixedOption').hidden=!config.multilingual;
+  $('mixed').checked=config.multilingual && !config.english;
+  $('mixed').disabled=!config.english;
+  $('mixed').onchange=()=>{
+    $('hint').textContent=config.microphone ? ($('mixed').checked ? 'Offline Whisper can take 20+ seconds. Try Record and check the transcript before sending.' : 'Offline English mic. You can also type in Hinglish.') : 'Text available. See the run guide to enable local voice input.';
+  };
+  $('mixed').onchange();
   window.speechSynthesis?.getVoices();
   await refresh();
 }

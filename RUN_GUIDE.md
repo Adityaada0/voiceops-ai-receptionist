@@ -12,6 +12,26 @@ python -m pip install -r requirements-local.txt
 
 On macOS or Linux activate with `source .venv/bin/activate`. If you have uv, you can use `uv pip install -r requirements-local.txt`.
 
+## Switching between English and Hinglish
+
+In local chat, try "haircut on Monday", then "gyarah se do baje ke beech",
+"pehla wala", "Aman" and "haan confirm kar do". Ava answers in English.
+Ranges include both endpoints. "Nearest slot" searches up to 30 days,
+starting today. Picking a slot still requires confirmation before saving.
+
+For optional multilingual microphone input, run once in the activated environment.
+
+~~~powershell
+python -m pip install pywhispercpp==1.5.3
+python setup_multilingual.py
+~~~
+
+Restart the server, refresh and enable **English + Hinglish mic** once.
+The model runs locally and detects language per turn. Vosk remains the
+faster default when installed. Try **Record** first because Whisper can
+take 20 seconds or more on a laptop CPU and mishear names, short phrases
+and mixed-language speech. Check the transcript before sending.
+
 ## Optional offline microphone
 
 In the same environment, run the following once. If pip has trouble building the srt dependency on Windows, use `uv pip install vosk==0.3.45`.
