@@ -23,12 +23,28 @@ python setup_voice.py
 
 This downloads the [Vosk small Indian English model](https://alphacephei.com/vosk/models) and checks the archive digest. To use another compatible English model, extract it and set VOSK_MODEL_PATH to the folder containing am and conf. Models and local records are ignored by Git.
 
+## Ava's offline voice (Heart)
+
+In the main virtual environment, run these commands once. The setup downloads
+the two Kokoro files if missing, verifies them and renders the greeting locally.
+
+```sh
+python -m pip install kokoro-onnx==0.7.0 soundfile
+python setup_heart.py
+```
+
+Restart the server, then select **Test Heart**. Enable **Read replies aloud**
+for spoken responses. The fixed greeting plays from disk. New answers take
+longer, especially the first time the model loads. **Stop audio** discards
+pending playback but does not interrupt computation already running on the server.
+If Heart cannot load, the page tries an installed English voice.
+
 ## Launch
 
 Run `python app.py` or double-click `start-local.cmd` on Windows. Open http://127.0.0.1:8000. The Windows launcher forces local mode. Stop with Ctrl+C.
 
 1. Check that the page says Local mode. Type "Opening hours" to test chat.
-2. Select Test voice. The browser needs an installed English voice that it identifies as local.
+2. Select Test Heart if installed, otherwise Test voice uses a local English system voice.
 3. Select Record and allow microphone access. Speak for up to 15 seconds. Check names and times before sending. Audio goes to the local server for transcription and is not saved by the application.
 4. Ask for a haircut on a future weekday, then reply with an offered time and a first name. Confirm that the appointment remains after a restart.
 5. For a callback demo, try "Call me back at 5550101010, my name is Sam". No call is placed.

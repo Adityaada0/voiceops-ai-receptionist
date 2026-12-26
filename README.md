@@ -11,7 +11,7 @@ After setup, run `python app.py` and visit http://127.0.0.1:8000. Windows users 
 - Ask "Haircut slots tomorrow". On Sundays the salon is closed. Use a future YYYY-MM-DD date instead.
 - Choose an offered time, for example "2 pm for Priya". Repeat the same booking to see the conflict handling.
 - Ask "How long does a haircut take?" or "Do you accept UPI?"
-- Select Record, stop after a short sentence, check the transcript and press Send. Enable Read replies aloud to use an installed English voice.
+- Select Record, stop after a short sentence, check the transcript and press Send. Enable Read replies aloud for [Kokoro Heart](RUN_GUIDE.md) or an installed English fallback voice.
 
 ## Architecture
 
@@ -26,7 +26,7 @@ flowchart LR
   Router --> FAQ[Markdown FAQ]
   Router --> DB[SQLite calendar]
   Router --> Leads[In-memory callbacks]
-  FAQ --> Reply[Text or installed system voice]
+  FAQ --> Reply[Text, Kokoro Heart or system voice]
   DB --> Reply
   Leads --> Reply
 ```

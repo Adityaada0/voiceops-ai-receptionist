@@ -7,7 +7,8 @@ from fastapi import FastAPI, Request, Form
 from fastapi.responses import HTMLResponse, JSONResponse, Response, FileResponse
 from fastapi.concurrency import run_in_threadpool
 from pathlib import Path
-from tools import speech
+from tools import heart, speech
+import logging
 from pydantic import BaseModel
 from dotenv import load_dotenv
 import os
@@ -27,13 +28,23 @@ class ChatReq(BaseModel):
 class TTSReq(BaseModel):
     text: str
 
+def cloud_voice():
+    return not local_mode() and os.getenv("GROQ_API_KEY", "").startswith("gsk_")
+
+
 @app.post("/tts")
 def tts(req: TTSReq):
-    if local_mode():
-        return JSONResponse({"error": "Use an installed browser voice."}, status_code=503)
     text = req.text.strip()[:500]
     if not text:
         return JSONResponse({"error": "empty text"}, status_code=400)
+    if not cloud_voice():
+        if heart.available():
+            try:
+                return Response(content=heart.synthesize(text), media_type="audio/wav",
+                                headers={"X-TTS": "af_heart", "Cache-Control": "no-store"})
+            except Exception:
+                logging.exception("Heart synthesis failed")
+        return JSONResponse({"error": "Local Heart voice unavailable."}, status_code=503)
     try:
         from groq import Groq
         groq_key = os.getenv("GROQ_API_KEY","")
@@ -130,7 +141,7 @@ def health():
     return {"status": "ok", "service": "VoiceOps Receptionist",
             "mode": "local" if local_mode() else "auto",
             "microphone": speech.available(),
-            "cloud_voice": not local_mode() and os.getenv("GROQ_API_KEY", "").startswith("gsk_")}
+            "heart": heart.available(), "cloud_voice": cloud_voice()}
 
 
 if __name__ == "__main__":

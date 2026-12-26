@@ -41,12 +41,28 @@ class BrowserTests(TestCase):
         with patch("socket.socket.connect", local_only):
             self.assertIn("Talk to Ava", self.client.get("/").text)
             self.assertFalse(self.client.get("/health").json()["cloud_voice"])
-            self.assertEqual(self.client.post("/tts", json={"text": "test"}).status_code, 503)
+            with patch("tools.heart.available", return_value=False):
+                self.assertEqual(self.client.post("/tts", json={"text": "test"}).status_code, 503)
             self.assertEqual(self.chat("Hi")["mode"], "local")
             self.assertIn("UPI", self.chat("How do I pay?")["reply"])
             self.assertIn("30-45", self.chat("How long does a haircut take?")["reply"])
 
         self.assertFalse(external)
+
+    def test_local_heart_with_provider_keys_present(self):
+        with patch("tools.heart.available", return_value=True), patch(
+            "tools.heart.synthesize", return_value=b"local audio"
+        ) as synth:
+            self.assertTrue(self.client.get("/health").json()["heart"])
+            self.assertEqual(self.client.post("/tts", json={"text": " "}).status_code, 400)
+            response = self.client.post("/tts", json={"text": " Hi! "})
+            synth.assert_called_once_with("Hi!")
+            self.assertEqual(response.headers["X-TTS"], "af_heart")
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertEqual(response.content, b"local audio")
+            synth.side_effect = RuntimeError("Model failed")
+            with self.assertLogs(level="ERROR"):
+                self.assertEqual(self.client.post("/tts", json={"text": "Hi"}).status_code, 503)
 
     def test_followup_and_duplicate(self):
         question = f"Haircut slots on {self.day}"

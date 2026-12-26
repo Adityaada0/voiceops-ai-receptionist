@@ -39,7 +39,7 @@ article{max-width:100%;font-size:14px}
 <button>Opening hours</button><button>Haircut prices</button><button>Haircut slots tomorrow</button>
 </div>
 <form id="form"><input id="input" aria-label="Message" placeholder="Book a haircut tomorrow at 2 pm for Priya" required maxlength="500"><button type="submit">Send</button></form>
-<div class="row"><button id="mic" disabled>Record</button><button id="test">Test voice</button><label><input type="checkbox" id="speak"> Read replies aloud</label></div>
+<div class="row"><button id="mic" disabled>Record</button><button id="test" disabled>Test voice</button><label><input type="checkbox" id="speak"> Read replies aloud</label><button id="stop" hidden>Stop audio</button></div>
 <div id="status" role="status"></div>
 <small id="hint"></small>
 </section>
@@ -83,22 +83,35 @@ async function refresh() {
     }
   }
 }
+let speechId = 0;
 function quiet() {
+  ++speechId;
+  $('stop').hidden=true;
   window.speechSynthesis?.cancel();
-  if(audio) { audio.pause(); URL.revokeObjectURL(audio.src); audio=null; }
+  if(audio) { audio.onended=null; audio.pause(); URL.revokeObjectURL(audio.src); audio=null; }
 }
+$('stop').onclick = () => { quiet(); statusText('Audio stopped.'); };
 async function say(text) {
   if(recording) return;
   quiet();
-  if(config.cloud_voice) {
+  const id = speechId;
+  if(config.cloud_voice || config.heart) {
+    $('stop').hidden=false;
+    statusText(config.cloud_voice ? 'Preparing audio…' : 'Generating Heart audio locally…');
     try {
       const response = await request('/tts',{text});
-      if(recording) return;
-      audio = new Audio(URL.createObjectURL(await response.blob()));
-      audio.onended = quiet;
+      const blob = await response.blob();
+      if(id!==speechId || recording) return;
+      audio = new Audio(URL.createObjectURL(blob));
+      audio.onended = () => { if(id===speechId) { quiet(); statusText(''); } };
       await audio.play();
+      if(id===speechId) statusText(config.cloud_voice ? 'Ava speaking' : 'Ava speaking · Heart');
       return;
-    } catch { quiet(); }
+    } catch {
+      if(id!==speechId || recording) return;
+      quiet();
+      statusText('Using an installed voice instead.');
+    }
   }
   const voices = window.speechSynthesis?.getVoices().filter(v => v.localService && /^en/i.test(v.lang)) || [];
   if(!voices.length) return statusText('No local English voice found. Install a system voice or use text.');
@@ -107,7 +120,7 @@ async function say(text) {
   line.onerror = e => { if(e.error==='synthesis-failed') statusText('Speech unavailable. Use text.'); };
   speechSynthesis.speak(line);
 }
-$('test').onclick = () => say('Hello, this is Ava from Glow Salon.');
+$('test').onclick = () => say("Hi! I'm Ava. How can I help?");
 $('speak').onchange = () => { if(!$('speak').checked) quiet(); };
 $('examples').onclick = e => {
   if(e.target.tagName==='BUTTON' && !busy && !recording) {
@@ -119,6 +132,7 @@ $('form').onsubmit = async e => {
   e.preventDefault();
   const text = $('input').value.trim();
   if(busy || recording || !text) return;
+  quiet();
   busy=true;
   $('input').value='';
   message(text,true);
@@ -167,6 +181,8 @@ $('mic').onclick = async () => {
 };
 async function init() {
   config=await (await request('/health')).json();
+  $('test').textContent=config.heart && !config.cloud_voice ? 'Test Heart' : 'Test voice';
+  $('test').disabled=false;
   $('mode').textContent=config.mode==='local' ? '● Local mode' : 'Cloud providers enabled';
   $('mic').disabled=!config.microphone;
   $('hint').textContent=config.microphone ? 'Voice input uses local Vosk. Review the transcript before sending.' : 'Text available. See the run guide to enable local voice input.';
