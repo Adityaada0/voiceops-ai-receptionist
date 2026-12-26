@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoiceOps · Glow Salon</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:1100px;background:#f6f5ef;color:#193931;padding:4vh 4vw;font:16px/1.5 system-ui,sans-serif}
+header,.row,form{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;padding-bottom:22px;border-bottom:1px solid #ccd7d0}
+strong{font-size:21px;letter-spacing:-.7px}
+small,label,#status{color:#50665e;font-size:14px}
+#mode{background:#def0dc;padding:5px 12px;border-radius:20px;font-size:13px}
+main{display:grid;grid-template-columns:1.85fr 1fr;gap:22px;margin:25px 0}
+section,aside{border:1px solid #dce2db;background:white;border-radius:20px;padding:24px;min-width:0}
+h1,h2{margin:0;font:normal 32px Georgia,serif}
+h2{font-size:25px}
+#chat{height:clamp(220px,36vh,450px);overflow:auto;padding:12px 0;margin:14px 0;border-top:1px solid #edf0eb}
+p,article{overflow-wrap:anywhere;padding:12px 16px;background:#f3f5f0;margin:8px 0;border-radius:16px;max-width:88%}
+.mine{margin-left:auto;background:#165b4d;color:white}
+button,input{padding:11px 15px;font:inherit;border-radius:12px;border:1px solid #cbd9d3;background:white;color:inherit;cursor:pointer}
+button:hover{background:#e5f2ea}
+button:disabled{opacity:.5;cursor:default}
+button[type=submit]{background:#165b4d;color:white}
+#input{flex:1;min-width:120px;cursor:text}
+.row{margin:12px 0;font-size:14px}
+.row button{padding:7px 12px}
+#status{min-height:22px}
+article{max-width:100%;font-size:14px}
+@media(max-width:750px){main{grid-template-columns:1fr}section,aside{padding:16px}}
+</style>
+<header><strong>◖ VoiceOps</strong><small>Glow Salon & Spa · Sample calendar</small><span id="mode">Connecting…</span></header>
+<main>
+<section>
+<h1>Talk to Ava</h1>
+<small>Appointments, prices and salon information</small>
+<div id="chat" role="log" aria-label="Conversation"></div>
+<div class="row" id="examples">
+<button>Opening hours</button><button>Haircut prices</button><button>Haircut slots tomorrow</button>
+</div>
+<form id="form"><input id="input" aria-label="Message" placeholder="Book a haircut tomorrow at 2 pm for Priya" required maxlength="500"><button type="submit">Send</button></form>
+<div class="row"><button id="mic" disabled>Record</button><button id="test">Test voice</button><label><input type="checkbox" id="speak"> Read replies aloud</label></div>
+<div id="status" role="status"></div>
+<small id="hint"></small>
+</section>
+<aside><h2>Appointments</h2><small>Saved on this computer · Server time</small>
+<div id="bookings"></div>
+<hr style="border:0;border-top:1px solid #dce2db;margin:22px 0">
+<h2>Callback requests</h2><small>Current session</small><div id="leads"></div>
+</aside>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let config = {}, turns = [], busy = false, recorder, audio, recording = false;
+const statusText = text => $('status').textContent = text;
+function message(text, mine=false) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  if(mine) p.className = 'mine';
+  $('chat').append(p);
+  $('chat').scrollTop = $('chat').scrollHeight;
+}
+async function request(path, body) {
+  const response = await fetch(path, body === undefined ? {} : {
+    method:'POST', headers:{'Content-Type':body instanceof ArrayBuffer ? 'application/octet-stream' : 'application/json'},
+    body: body instanceof ArrayBuffer ? body : JSON.stringify(body)
+  });
+  if (!response.ok) throw Error((await response.json()).error || 'Request failed. Check the local server.');
+  return response;
+}
+async function refresh() {
+  const appointments = await (await request('/calendar/appointments')).json();
+  const leads = await (await request('/crm/leads')).json();
+  for(const [id, rows] of [
+    ['bookings', appointments.slice(-8).reverse().map(a => [a.name,a.service,a.date,a.time,a.id].join(' · '))],
+    ['leads', leads.slice(-5).map(l => l.name+' · '+l.inquiry)]
+  ]) {
+    $(id).replaceChildren();
+    for(const text of rows.length ? rows : ['Nothing yet']) {
+      const item = document.createElement('article');
+      item.textContent = text;
+      $(id).append(item);
+    }
+  }
+}
+function quiet() {
+  window.speechSynthesis?.cancel();
+  if(audio) { audio.pause(); URL.revokeObjectURL(audio.src); audio=null; }
+}
+async function say(text) {
+  if(recording) return;
+  quiet();
+  if(config.cloud_voice) {
+    try {
+      const response = await request('/tts',{text});
+      if(recording) return;
+      audio = new Audio(URL.createObjectURL(await response.blob()));
+      audio.onended = quiet;
+      await audio.play();
+      return;
+    } catch { quiet(); }
+  }
+  const voices = window.speechSynthesis?.getVoices().filter(v => v.localService && /^en/i.test(v.lang)) || [];
+  if(!voices.length) return statusText('No local English voice found. Install a system voice or use text.');
+  const line = new SpeechSynthesisUtterance(text);
+  line.voice = voices.find(v => v.lang==='en-IN') || voices[0];
+  line.onerror = e => { if(e.error==='synthesis-failed') statusText('Speech unavailable. Use text.'); };
+  speechSynthesis.speak(line);
+}
+$('test').onclick = () => say('Hello, this is Ava from Glow Salon.');
+$('speak').onchange = () => { if(!$('speak').checked) quiet(); };
+$('examples').onclick = e => {
+  if(e.target.tagName==='BUTTON' && !busy && !recording) {
+    $('input').value = e.target.textContent;
+    $('form').requestSubmit();
+  }
+};
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const text = $('input').value.trim();
+  if(busy || recording || !text) return;
+  busy=true;
+  $('input').value='';
+  message(text,true);
+  statusText('Checking…');
+  try {
+    const result = await (await request('/chat',{message:text,history:turns})).json();
+    message(result.reply);
+    turns.push({role:'user',content:text},{role:'assistant',content:result.reply});
+    turns=turns.slice(-8);
+    statusText('Reply via '+result.mode);
+    if($('speak').checked) say(result.reply);
+    refresh().catch(()=>statusText('Refresh to check your appointments.'));
+  } catch(err) { statusText(err.message); }
+  finally {busy=false;}
+};
+$('mic').onclick = async () => {
+  if(busy) return;
+  if(recording) { if(recorder?.state==='recording') recorder.stop(); return; }
+  quiet();
+  recording=true;
+  let stream;
+  try {
+    stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    const chunks=[];
+    recorder=new MediaRecorder(stream);
+    recorder.ondataavailable=e=>chunks.push(e.data);
+    recorder.onstop=async()=>{
+      clearTimeout(timer);
+      stream.getTracks().forEach(t=>t.stop());
+      statusText('Transcribing on this computer…');
+      try {
+        const ctx=new OfflineAudioContext(1,1,16000);
+        const data=await ctx.decodeAudioData(await new Blob(chunks).arrayBuffer());
+        const pcm=Int16Array.from(data.getChannelData(0),v=>Math.max(-1,Math.min(1,v))*32767);
+        const result=await (await request('/transcribe',pcm.buffer)).json();
+        if(result.text) { $('input').value=result.text; $('input').focus(); }
+        statusText(result.text ? 'Check the transcript, then press Send.' : 'No speech detected. Try again.');
+      } catch(err) { statusText(err.message); }
+      finally { recording=false; $('mic').textContent='Record'; }
+    };
+    recorder.start();
+    const timer=setTimeout(()=>{ if(recorder.state==='recording') recorder.stop(); },15000);
+    $('mic').textContent='Stop recording';
+    statusText('Listening · up to 15 seconds');
+  } catch { recording=false; stream?.getTracks().forEach(t=>t.stop()); statusText('Microphone unavailable. You can type instead.'); }
+};
+async function init() {
+  config=await (await request('/health')).json();
+  $('mode').textContent=config.mode==='local' ? '● Local mode' : 'Cloud providers enabled';
+  $('mic').disabled=!config.microphone;
+  $('hint').textContent=config.microphone ? 'Voice input uses local Vosk. Review the transcript before sending.' : 'Text available. See the run guide to enable local voice input.';
+  window.speechSynthesis?.getVoices();
+  await refresh();
+}
+message('Hi, I’m Ava. Which service and day would you like? You can also ask about prices or opening hours.');
+init().catch(()=>statusText('Could not load the local server.'));
+</script>
+</html>

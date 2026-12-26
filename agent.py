@@ -1,10 +1,11 @@
 """
 Agentic Brain - ReAct style agent with tool calling
-Priority: Groq (FREE, fast) -> OpenAI -> Mock (fallback, always works)
+Local by default. Optional provider routing with VOICEOPS_MODE=auto.
 """
 import os
 import json
-import re
+from datetime import date, timedelta
+from tools.local_router import route
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -26,41 +27,26 @@ TOOLS = [
 
 TOOL_MAP = {"check_availability": check_availability,"book_appointment": book_appointment,"answer_faq": answer_faq,"log_lead": log_lead,"handoff_to_human": handoff_to_human}
 
-def mock_llm_response(user_message: str, history: list):
-    msg = user_message.lower()
-    if any(w in msg for w in ["book","appointment","reserve","slot"]):
-        date = "2026-08-30"
-        if "tomorrow" in msg: date = "2026-08-30"
-        elif "today" in msg: date = "2026-08-29"
-        service = "haircut"
-        for s in ["facial","hair color","spa","manicure","pedicure","beard"]:
-            if s in msg: service = s; break
-        time_match = re.search(r'(\d{1,2}\s*(?:am|pm))', msg)
-        name_match = re.search(r'(?:my name is|i am|this is)\s+(\w+)', msg)
-        name = name_match.group(1).capitalize() if name_match else "Guest"
-        if time_match:
-            time = time_match.group(1).upper().replace(" ", "")
-            if ":" not in time: time = time.replace("AM", ":00 AM").replace("PM", ":00 PM")
-            return {"tool_calls": [{"name": "book_appointment","arguments": {"name": name,"date": date,"time": time,"service": service,"phone": ""}}],"content": None}
-        else:
-            return {"tool_calls": [{"name": "check_availability","arguments": {"date": date,"service": service}}],"content": None}
-    if any(w in msg for w in ["timing","open","hours","price","cost","location","address","where","offer","service"]):
-        return {"tool_calls": [{"name": "answer_faq","arguments": {"question": user_message}}],"content": None}
-    if any(w in msg for w in ["hi","hello","hey"]):
-        return {"tool_calls": [],"content": "Hello! Welcome to Glow Salon. How can I help you today? You can book an appointment or ask about our services."}
-    return {"tool_calls": [{"name": "answer_faq","arguments": {"question": user_message}}],"content": None}
+
+
+def local_mode():
+    return os.getenv("VOICEOPS_MODE", "local").strip().lower() != "auto"
+
 
 def run_agent(user_message: str, history: list = None):
     import time
     start = time.time()
     history = history or []
     groq_key = os.getenv("GROQ_API_KEY","")
-    has_groq = groq_key and groq_key.startswith("gsk_") and groq_key != "gsk_your_groq_key_here"
+    has_groq = not local_mode() and groq_key and groq_key.startswith("gsk_") and groq_key != "gsk_your_groq_key_here"
     api_key = os.getenv("OPENAI_API_KEY","")
-    has_openai = api_key and api_key != "sk-your-key" and api_key.startswith("sk-")
+    has_openai = not local_mode() and api_key and api_key != "sk-your-key" and api_key.startswith("sk-")
     tool_results = []
     assistant_reply = ""
     mode = "mock"
+    today = date.today()
+    prompt = SYSTEM_PROMPT.replace("2026-08-30", (today + timedelta(days=1)).isoformat())
+    prompt += f"\nToday is {today}. Tomorrow is {today + timedelta(days=1)}."
     if has_groq:
         try:
             from groq import Groq
@@ -72,7 +58,7 @@ Available Tools (respond with JSON only):
 3. answer_faq(question) - Answer about timings, prices, location, services
 4. handoff_to_human(reason) - Transfer if cannot help
 
-RULE: If user says "Book X tomorrow at 2pm Priya" and you have name, date, time, service -> call book_appointment directly with date=2026-08-30 time="2:00 PM".
+RULE: If user says "Book X tomorrow at 2pm Priya" and you have name, date, time, service -> call book_appointment directly with date={tomorrow} time="2:00 PM".
 RULE2: If user says "book whichever day/any slot/whatever available/ok book" -> DO NOT keep checking dates. Pick the earliest date you already checked and call book_appointment with time=first available slot (e.g. "2:00 PM"). NEVER loop check_availability more than once for same service.
 
 You MUST respond with ONLY one JSON object, no other text:
@@ -81,12 +67,13 @@ You MUST respond with ONLY one JSON object, no other text:
 
 Examples:
 User: "What are your timings?" -> {"tool": "answer_faq", "arguments": {"question": "What are your timings?"}}
-User: "Book haircut tomorrow at 2pm, I'm Priya" -> {"tool": "book_appointment", "arguments": {"name": "Priya", "date": "2026-08-30", "time": "2:00 PM", "service": "haircut", "phone": ""}}
-User: "Check slots tomorrow for facial" -> {"tool": "check_availability", "arguments": {"date": "2026-08-30", "service": "facial"}}
+User: "Book haircut tomorrow at 2pm, I'm Priya" -> {"tool": "book_appointment", "arguments": {"name": "Priya", "date": "{tomorrow}", "time": "2:00 PM", "service": "haircut", "phone": ""}}
+User: "Check slots tomorrow for facial" -> {"tool": "check_availability", "arguments": {"date": "{tomorrow}", "service": "facial"}}
 User: "Hi" -> {"reply": "Hello! Welcome to Glow Salon & Spa. How can I help you today?"}
-Current date is 2026-08-29. Tomorrow is 2026-08-30.
+Current date is {today}. Tomorrow is {tomorrow}.
 """
-            groq_system = SYSTEM_PROMPT + "\n\n" + tool_desc + "\nIMPORTANT: Do NOT use <think> tags. Be concise. Max 2 sentences. No preamble. Always use key \"tool\" not \"name\"."
+            tool_desc = tool_desc.replace("{today}", str(today)).replace("{tomorrow}", str(today + timedelta(days=1)))
+            groq_system = prompt + "\n\n" + tool_desc + "\nIMPORTANT: Do NOT use <think> tags. Be concise. Max 2 sentences. No preamble. Always use key \"tool\" not \"name\"."
             short_hist = history[-8:] if len(history) > 8 else history
             messages = [{"role": "system","content": groq_system}] + short_hist + [{"role": "user","content": user_message}]
             resp = client.chat.completions.create(model="qwen/qwen3.8-27b", messages=messages, max_tokens=800, temperature=0.2)
@@ -117,6 +104,9 @@ Current date is 2026-08-29. Tomorrow is 2026-08-30.
                 print(f"[AGENT-GROQ] Calling tool: {fn} {args}")
                 result = TOOL_MAP[fn](**args)
                 tool_results.append({"tool": fn,"args": args,"result": result})
+                if fn == "book_appointment":
+                    return {"reply": result["message"], "tool_results": tool_results,
+                            "latency": round(time.time() - start, 2), "mode": "groq"}
                 follow_up = f"Tool {fn} returned: {json.dumps(result, default=str)[:400]}. Now give a short, friendly voice reply (1-2 sentences) to the user based on this result. If available_slots is non-empty, you MUST say they ARE available and list them. NEVER say \"no slots\" when available_slots has entries. Respond with plain text only, no JSON. No <think> tags."
                 resp2 = client.chat.completions.create(model="qwen/qwen3.8-27b", messages=messages + [{"role": "assistant","content": raw},{"role": "user","content": follow_up}], max_tokens=400, temperature=0.3)
                 raw2 = resp2.choices[0].message.content.strip()
@@ -161,7 +151,7 @@ Current date is 2026-08-29. Tomorrow is 2026-08-30.
         try:
             from openai import OpenAI
             client = OpenAI()
-            messages = [{"role": "system","content": SYSTEM_PROMPT}] + history + [{"role": "user","content": user_message}]
+            messages = [{"role": "system","content": prompt}] + history + [{"role": "user","content": user_message}]
             resp = client.chat.completions.create(model="gpt-4o-mini", messages=messages, tools=TOOLS, tool_choice="auto", max_tokens=300)
             msg = resp.choices[0].message
             if msg.tool_calls:
@@ -170,6 +160,9 @@ Current date is 2026-08-29. Tomorrow is 2026-08-30.
                     print(f"[AGENT-OPENAI] Calling tool: {fn} {args}")
                     result = TOOL_MAP[fn](**args)
                     tool_results.append({"tool": fn,"args": args,"result": result})
+                    if fn == "book_appointment":
+                        return {"reply": result["message"], "tool_results": tool_results,
+                                "latency": round(time.time() - start, 2), "mode": "openai"}
                     messages.append({"role": "assistant","tool_calls": [{"id": tc.id,"type": "function","function": {"name": fn,"arguments": tc.function.arguments}}]})
                     messages.append({"role": "tool","tool_call_id": tc.id,"content": json.dumps(result, default=str)})
                 resp2 = client.chat.completions.create(model="gpt-4o-mini", messages=messages, max_tokens=200)
@@ -180,24 +173,17 @@ Current date is 2026-08-29. Tomorrow is 2026-08-30.
             except: pass
             return {"reply": assistant_reply,"tool_results": tool_results,"latency": latency,"mode": mode}
         except Exception as e: print(f"[AGENT] OpenAI error: {e}, falling back to mock")
-    decision = mock_llm_response(user_message, history)
+    decision = route(user_message, history)
     if decision["tool_calls"]:
         for tc in decision["tool_calls"]:
             fn = tc["name"]; args = tc["arguments"]
-            print(f"[AGENT-MOCK] Calling tool: {fn} {args}")
             result = TOOL_MAP[fn](**args)
             tool_results.append({"tool": fn,"args": args,"result": result})
         last = tool_results[-1]
-        if last["tool"] == "check_availability": slots = last["result"]["available_slots"]; assistant_reply = f"We have availability on {last['result']['date']}: {', '.join(slots)}. Which time works for you?"
-        elif last["tool"] == "book_appointment": assistant_reply = f"Done! {last['result']['message']} Looking forward to seeing you!"
-        elif last["tool"] == "answer_faq": assistant_reply = last["result"]["answer"][:300]
-        elif last["tool"] == "handoff_to_human": assistant_reply = last["result"]["message"]
-        else: assistant_reply = str(last["result"])
+        assistant_reply = last["result"].get("message") or last["result"]["answer"]
     else: assistant_reply = decision["content"]
     latency = round(time.time() - start, 2)
-    try: log_lead(name="Caller", phone="", inquiry=user_message)
-    except: pass
-    return {"reply": assistant_reply,"tool_results": tool_results,"latency": latency,"mode": "mock"}
+    return {"reply": assistant_reply,"tool_results": tool_results,"latency": latency,"mode": "local"}
 
 if __name__ == "__main__":
     hist=[]

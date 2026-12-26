@@ -9,7 +9,6 @@ MOCK_MODE = os.getenv("MOCK_MODE", "true").lower() == "true"
 
 def log_lead(name: str, phone: str, inquiry: str, status: str = "new"):
     """Log lead to CRM"""
-    print(f"[TOOL] log_lead called: {name} - {inquiry}")
     lead = {
         "id": f"LEAD-{len(LEADS)+1:04d}",
         "name": name or "Unknown Caller",
@@ -26,7 +25,7 @@ def log_lead(name: str, phone: str, inquiry: str, status: str = "new"):
         # requests.post("https://api.notion.com/v1/pages", json={...})
         pass
     
-    return {"success": True, "lead_id": lead["id"], "message": f"Logged lead {lead['id']}"}
+    return {"success": True, "lead_id": lead["id"], "message": f"Callback request recorded ({lead['id']}). This demo does not place calls."}
 
 def handoff_to_human(reason: str):
     """Transfer call to human"""
