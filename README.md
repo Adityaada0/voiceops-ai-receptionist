@@ -9,7 +9,7 @@ A FastAPI receptionist for a sample salon. Ask for opening hours, check availabl
 After setup, run `python app.py` and visit http://127.0.0.1:8000. Windows users can double-click `start-local.cmd`.
 
 - Ask "Haircut slots tomorrow". On Sundays the salon is closed. Use a future YYYY-MM-DD date instead.
-- Choose an offered time, for example "2 pm for Priya". Repeat the same booking to see the conflict handling.
+- Choose an offered time, for example "the second one for Priya". Review the details and say or type "confirm booking". To change a pending request, try "Actually, make it the day after tomorrow in the evening."
 - Ask "How long does a haircut take?" or "Do you accept UPI?"
 - Select Record, stop after a short sentence, check the transcript and press Send. Enable Read replies aloud for [Kokoro Heart](RUN_GUIDE.md) or an installed English fallback voice.
 

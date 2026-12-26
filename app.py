@@ -9,7 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from pathlib import Path
 from tools import heart, speech, understanding
 from tools.spoken import spoken
-from tools.conversation import Turn, respond
+from tools.conversation import Draft, Turn, respond
 import logging
 from pydantic import BaseModel
 from dotenv import load_dotenv
@@ -26,6 +26,7 @@ app = FastAPI(title="VoiceOps Receptionist")
 class ChatReq(BaseModel):
     message: str
     history: list = []
+    draft: Draft | None = None
 
 class TTSReq(BaseModel):
     text: str
@@ -96,6 +97,8 @@ def call_turn(turn: Turn):
 
 @app.post("/chat")
 def chat(req: ChatReq):
+    if local_mode() and req.draft is not None:
+        return {"mode": "local", **respond(Turn(message=req.message, draft=req.draft))}
     result = run_agent(req.message, req.history)
     result["speech"] = spoken(result["reply"])
     return result

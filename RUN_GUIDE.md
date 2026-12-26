@@ -102,16 +102,24 @@ mutes the mic while Ava replies. Use **Stop audio** to interrupt her.
 
 Try this conversation with sample data.
 
-1. "I want a haircut on Monday."
-2. "Actually, make it a facial."
-3. Choose an offered time, for example "Ten thirty AM."
-4. "My name is Priya."
+1. Type "I want a haircut on Monday morning" and start a hands-free call.
+2. Say "Actually, make it a facial instead."
+3. Choose an offered time, for example "Ten thirty AM" or "the first one".
+4. Say "My name is Priya."
 5. Review the readback, then say "confirm booking" or "cancel".
+
+You can also say "the day after tomorrow" or "tonight". Morning means before
+noon, afternoon runs from noon to before 5 PM, and evening starts at 5 PM.
+The choice stays active across changes of service or day. Say "any time" to
+remove it. To select by position, wait until Ava has listed the options.
+If a slot was taken in the meantime, Ava asks again.
 
 You can type corrections while the call is active. Choose **End call** to
 release the microphone and clear the pending request. Cancellation only clears
-the draft. It cannot reverse a saved appointment. Ordinary chat and manual
-Record still use the original direct-booking flow.
+the draft. It cannot reverse a saved appointment. Local browser chat and manual
+Record use the same confirmation flow as hands-free calls. Starting a call
+carries the current draft into it. Ending a call clears it. Legacy clients
+that omit the draft field on /chat still use direct booking.
 
 The call assistant uses local English rules and a per-call draft. Weekday
 names mean their next occurrence. Say AM or PM explicitly. In noisy rooms,

@@ -38,12 +38,16 @@ test('hands-free turn, pause during speech and hang up before a late reply', asy
     async fetch(path,opts){
       let data=[];
       if(path==='/health') data={mode:'local',microphone:true,heart:true};
+      if(path==='/chat') {
+        assert.deepEqual(JSON.parse(opts.body).draft,{});
+        data={draft:{service:'facial',period:'morning'},reply:'What day?',mode:'local'};
+      }
       if(path==='/transcribe') data={text:'haircut monday'};
       if(path==='/call/turn'){
         calls.push(JSON.parse(opts.body));
         data={draft:{service:'haircut'},reply:'Which time?'};
       }
-      if(path==='/tts' && calls.length===2) await new Promise(resolve=>release=resolve);
+      if(path==='/tts' && calls.length===2 && plays===2) await new Promise(resolve=>release=resolve);
       return {ok:true,json:async()=>data,blob:async()=>new Blob(['audio'])};
     }
   };
@@ -72,4 +76,12 @@ test('hands-free turn, pause during speech and hang up before a late reply', asy
   assert.equal(track.stopped,true);
   assert.equal(timer,null);
   assert.equal(plays,2);
+  elements.input.value='facial in the morning';
+  await elements.form.onsubmit({preventDefault(){}});
+  await elements.call.onclick();
+  assert.equal(track.enabled,true);
+  elements.input.value='monday';
+  await elements.form.onsubmit({preventDefault(){}});
+  assert.deepEqual(calls[2].draft,{service:'facial',period:'morning'});
+  await elements.call.onclick();
 });

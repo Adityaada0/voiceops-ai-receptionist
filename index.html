@@ -86,7 +86,7 @@ async function refresh() {
     }
   }
 }
-let speechId = 0, callSession = null;
+let speechId = 0, callSession = null, chatDraft = {};
 function quiet() {
   ++speechId;
   $('stop').hidden=true;
@@ -154,7 +154,8 @@ $('form').onsubmit = async e => {
   message(text,true);
   statusText('Checking…');
   try {
-    const result = await (await request('/chat',{message:text,history:turns})).json();
+    const result = await (await request('/chat',{message:text,history:turns,draft:chatDraft})).json();
+    chatDraft=result.draft || {};
     message(result.reply);
     turns.push({role:'user',content:text},{role:'assistant',content:result.reply});
     turns=turns.slice(-8);
@@ -280,7 +281,7 @@ $('call').onclick=async()=>{
   if(callSession) return endCall();
   if(recording || busy) return statusText('Finish the current request first.');
   quiet();
-  const s=callSession={draft:{},waiting:true};
+  const s=callSession={draft:chatDraft,waiting:true};
   $('call').textContent='End call';
   $('callHint').textContent='Microphone active · Turns send automatically. Say “confirm booking” to save.';
   $('mic').disabled=$('test').disabled=$('speak').disabled=true;
@@ -293,9 +294,11 @@ $('call').onclick=async()=>{
     if(s!==callSession) return s.stream.getTracks().forEach(t=>t.stop());
     s.analyser=s.ctx.createAnalyser();
     s.ctx.createMediaStreamSource(s.stream).connect(s.analyser);
+    chatDraft={};
     stopListening(s);
     s.waiting=false;
-    await say("Hi! I'm Ava. How can I help?");
+    if(s.draft.service || s.draft.day || s.draft.time || s.draft.name) listen(s);
+    else await say("Hi! I'm Ava. How can I help?");
   } catch { if(s===callSession) endCall('Could not start a call. Check the microphone permission.'); }
 };
 window.addEventListener('pagehide',()=>{if(callSession) endCall();});

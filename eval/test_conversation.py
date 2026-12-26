@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from datetime import date
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -88,6 +89,94 @@ class VoiceTests(unittest.TestCase):
         self.turn("confirm booking")
         row, = self.appointments()
         self.assertEqual((row["service"], row["time"], row["name"]), ("facial", "10:30 AM", "Priya"))
+
+    def test_relative_correction_across_year(self):
+        class December(date):
+            @classmethod
+            def today(cls):
+                return cls(2098, 12, 30)
+
+        with patch("tools.conversation.date", December):
+            self.turn("Book a haircut tomorrow at two pm for Priya")
+            self.assertTrue(self.draft["pending"])
+            reply = self.turn("Actually, make it the day after tomorrow, sometime in the evening")
+        self.assertEqual(self.draft["day"], "2099-01-01")
+        self.assertIn("6:00 PM", reply)
+        self.assertNotIn("2:00 PM", reply)
+        self.assertFalse(self.draft["pending"])
+        self.turn("confirm booking")
+        self.assertEqual(self.appointments(), [])
+        self.turn("that one please")
+        self.assertTrue(self.draft["pending"])
+        self.turn("confirm booking")
+        row, = self.appointments()
+        self.assertEqual((row["date"], row["time"], row["name"]), ("2099-01-01", "6:00 PM", "Priya"))
+
+    def test_ordinal_only_uses_previously_offered_slots(self):
+        self.turn("A haircut Monday morning")
+        self.assertEqual(self.draft["offered"], ["10:00 AM", "11:30 AM"])
+        self.turn("the second one for Sam")
+        self.assertEqual(self.draft["time"], "11:30 AM")
+        self.turn("No, make it a facial instead")
+        self.assertEqual(self.draft["service"], "facial")
+        self.assertEqual(self.draft["name"], "Sam")
+        self.assertEqual(self.draft["offered"], ["10:30 AM"])
+        self.assertFalse(self.draft["pending"])
+        self.turn("the second one")
+        self.assertFalse(self.draft["pending"])
+        self.assertEqual(self.appointments(), [])
+
+    def test_out_of_slots_does_not_widen_preference(self):
+        reply = self.turn("hair color monday evening")
+        self.assertIn("no evening", reply.lower())
+        self.assertNotIn("2:30 PM", reply)
+        self.assertIn("2:30 PM", self.turn("how about the afternoon?"))
+
+    def test_changed_availability_does_not_shift_ordinal(self):
+        self.turn("haircut monday morning")
+        original = self.draft.copy()
+        self.turn("10 am for Sam")
+        self.turn("confirm booking")
+        self.draft = original
+        self.turn("first one for Priya")
+        self.assertFalse(self.draft["pending"])
+        self.assertEqual(self.draft["time"], "")
+        self.assertEqual(len(self.appointments()), 1)
+
+    def test_ambiguous_correction_blocks_stale_confirmation(self):
+        self.turn("haircut monday at 2pm for Sam")
+        self.turn("actually morning or evening")
+        self.turn("confirm booking")
+        self.assertEqual(self.appointments(), [])
+
+    def test_chat_then_voice(self):
+        data = self.client.post("/chat", json={
+            "message": "I'm looking for a haircut Monday at six in the evening for Sam",
+            "draft": {},
+        }).json()
+        self.assertIn("confirm booking", data["reply"])
+        self.assertIn("six p.m", data["speech"])
+        self.assertEqual(self.appointments(), [])
+        self.draft = data["draft"]
+        self.turn("actually make it tuesday morning")
+        self.turn("first one")
+        self.assertEqual(self.draft["time"], "10:00 AM")
+        self.turn("confirm booking")
+        row, = self.appointments()
+        self.assertEqual(row["name"], "Sam")
+        self.assertEqual(date.fromisoformat(row["date"]).weekday(), 1)
+
+    def test_unqualified_time_cannot_reuse_previous_time(self):
+        self.turn("Book a haircut Monday at 2 pm for Sam")
+        self.turn("make it four instead")
+        self.turn("confirm booking")
+        self.assertEqual(self.appointments(), [])
+
+    def test_invalidated_choice_when_changing_dates(self):
+        self.turn("Haircut Monday morning")
+        self.turn("actually Tuesday the second one")
+        self.assertFalse(self.draft["time"])
+        self.assertFalse(self.draft["pending"])
 
     def test_cancellation(self):
         self.turn("Book a haircut for monday at two pm for Sam")
