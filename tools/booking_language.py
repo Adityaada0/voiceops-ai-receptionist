@@ -5,6 +5,9 @@ from tools.calendar_tool import parse_clock
 from tools.local_router import HOURS
 
 PHRASES = {
+    "afternoon": "dopahar|दोपहर|lunch ke baad|after lunch",
+    "morning": "subah|subha|सुबह|सुबहा|lunch se pehle|before lunch",
+    "evening": "shaam|sham|शाम|after work|office ke baad",
     "nearest": "sabse jaldi|sabse pehle|सबसे जल्दी|सबसे पहले",
     "haircut": "हेयरकट|हेयर कट|बाल कटवाने|बाल कटाना|baal katwane",
     "facial": "फेशियल", "spa": "स्पा", "hair color": "हेयर कलर",
@@ -12,8 +15,7 @@ PHRASES = {
     "monday": "somvar|somwar|सोमवार|मंडे", "tuesday": "mangalwar|मंगलवार",
     "wednesday": "budhwar|बुधवार", "thursday": "guruwar|गुरुवार",
     "friday": "shukrawar|शुक्रवार", "saturday": "shanivar|शनिवार", "sunday": "ravivar|रविवार",
-    "morning": "subah|subha|सुबह|सुबहा", "afternoon": "dopahar|दोपहर",
-    "evening": "shaam|sham|शाम", "first": "pehla|pahla|पहला",
+    "first": "pehla|pahla|पहला",
     "second": "dusra|doosra|दूसरा", "third": "teesra|तीसरा",
     "that one": "wahi wala|wo wala|वही वाला",
     "my name is": "mera naam|mera nam|मेरा नाम",

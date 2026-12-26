@@ -62,7 +62,12 @@ If Heart cannot load, the page tries an installed English voice.
 ## Optional offline language model
 
 The local assistant looks up direct matches first. If a salon question is unclear,
-Qwen2.5 0.5B Instruct can suggest a topic for the FAQ. The answer comes from the
+Qwen2.5 0.5B Instruct can suggest scheduling preferences or a topic for the FAQ.
+Try "haircut", "how soon could you fit me in?" and "something a little later".
+During a booking, the model can suggest a time of day, the next opening,
+an earlier or later search, or a request to repeat the options. The calendar
+supplies every opening. Only the caller can choose a time and confirm.
+FAQ answers come from the
 salon's Markdown file. The model cannot write appointments, confirm bookings,
 or generate policies. It can still misunderstand a question.
 
@@ -74,7 +79,7 @@ python setup_llm.py
 ```
 
 The setup script verifies the SHA-256 of the [Q4_K_M model](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_k_m.gguf)
-and stores it under models. Restart VoiceOps. Look for **Qwen FAQ** in local mode.
+and stores it under models. Restart VoiceOps. Look for **Qwen scheduling + FAQ** in local mode.
 Ask "How late can I come in?" or "Could you come to my apartment?".
 The first model request takes longer to load. Set `VOICEOPS_LLM=off` before
 launch to use keywords only. If the package or weights are missing, that fallback

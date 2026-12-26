@@ -10,6 +10,7 @@ from tools.local_router import CLOCK, DAY, HOURS, IGNORE, NAME, SERVICE, clock_t
 from tools.crm_tool import log_lead
 from tools.rag_tool import local_answer
 from tools.spoken import spoken
+from tools import understanding
 from tools.booking_language import NEAREST, WINDOW, bounds, minutes, normalize, offered_time
 
 WEEK = "monday tuesday wednesday thursday friday saturday sunday".split()
@@ -120,8 +121,43 @@ def respond(turn: Turn):
         draft.pending = False
         draft.time = ""
         return answer("Please give me one choice at a time.")
-    if not any((services, days, times, names, periods, choices, nearest, windows, selected)):
-        if draft.pending and re.search(r"\b(actually|instead|change|later|earlier|different|wait|wrong|at|make it|\d+)\b", msg):
+    # Only interpret preferences. Dates, names, exact times and confirmation
+    # must come from the caller. Never route generated text back into respond.
+    intent = None
+    if ((draft.service or services) and not any((times, names, periods, choices, nearest, windows, selected))
+            and not re.search(r"\b(?:confirm|conform|or|another day|different day)\b", msg)):
+        if re.fullmatch(r"(?:thoda|thodi) (?:aur )?pehle(?: ho sakta hai| milega)?", msg):
+            intent = "earlier"
+        elif re.fullmatch(r"(?:thoda|thodi) (?:aur )?(?:late|baad mein)(?: ho sakta hai| milega)?", msg):
+            intent = "later"
+        else:
+            intent = understanding.scheduling(msg)
+    if intent == "soonest":
+        nearest = True
+    elif intent in ("morning", "afternoon", "evening"):
+        periods = [intent]
+    elif intent == "repeat" and draft.day and not (days or services):
+        if draft.pending:
+            return answer(f"{draft.service.title()} for {draft.name} on {draft.day} at {draft.time}. "
+                          "Say confirm booking, or cancel.")
+        if draft.time:
+            return answer(f"You chose {draft.time} on {draft.day}. What first name should I use?")
+        if draft.offered:
+            return answer(f"On {draft.day}, I offered " + ", ".join(draft.offered) + ". Which works?")
+    elif intent in ("earlier", "later") and not (days or services):
+        anchor = draft.time or (draft.offered[0] if len(draft.offered) == 1 else "")
+        draft.pending = False
+        draft.time = ""
+        if not draft.day or not parse_clock(anchor):
+            return answer("Which time would you prefer? Please include AM or PM.")
+        cutoff = minutes(anchor)
+        draft.window = (0, cutoff - 1) if intent == "earlier" else (cutoff + 1, 1439)
+        draft.period = ""
+        draft.offered = []
+    else:
+        intent = None
+    if not any((services, days, times, names, periods, choices, nearest, windows, selected, intent)):
+        if draft.pending and re.search(r"\b(actually|instead|change|later|earlier|different|wait|wrong|at|make it|another|move|push|late|early|pehle|baad|\d+)\b", msg):
             draft.pending = False
             draft.time = ""
             return answer("What time should I check instead? Please include AM or PM.")

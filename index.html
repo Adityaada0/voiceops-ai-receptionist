@@ -308,7 +308,7 @@ async function init() {
   $('test').textContent=config.heart && !config.cloud_voice ? 'Test Heart' : 'Test voice';
   $('test').disabled=false;
   $('mode').textContent=config.mode==='local' ? '● Local mode' : 'Cloud providers enabled';
-  if(config.mode==='local' && config.local_classifier) $('mode').textContent+=' · Qwen FAQ';
+  if(config.mode==='local' && config.local_classifier) $('mode').textContent+=' · Qwen scheduling + FAQ';
   $('mic').disabled=!config.microphone;
   $('call').disabled=!config.microphone || config.mode!=='local' || !window.MediaRecorder;
   if($('call').disabled) $('callHint').textContent='Hands-free calls need local mode, speech recognition and browser recording support.';

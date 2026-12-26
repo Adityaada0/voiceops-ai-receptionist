@@ -30,6 +30,51 @@ class VoiceTests(unittest.TestCase):
     def appointments(self):
         return self.client.get("/calendar/appointments").json()
 
+    def test_model_relative_search_requires_new_selection(self):
+        for label, request, expected in [
+            ("later", "something a little later", ["4:30 PM", "6:00 PM"]),
+            ("earlier", "could I come earlier", ["10:00 AM", "11:30 AM"]),
+        ]:
+            self.draft = {}
+            self.turn("haircut Monday at 2 pm for Aman")
+            with patch("tools.understanding._label", return_value=label):
+                self.turn(request)
+            self.assertEqual(self.draft["offered"], expected)
+            self.assertFalse(self.draft["pending"])
+            self.assertFalse(self.draft["time"])
+            self.assertEqual(self.draft["name"], "Aman")
+            self.turn("confirm booking")
+            self.assertFalse(self.appointments())
+
+    def test_schedule_suggestions_use_calendar(self):
+        self.turn("haircut")
+        with patch("tools.understanding._label", return_value="soonest"):
+            self.turn("how soon could you fit me in")
+        self.assertEqual(len(self.draft["offered"]), 1)
+        self.assertFalse(self.draft["time"])
+        self.turn("monday")
+        with patch("tools.understanding._label", return_value="evening"):
+            self.turn("office se nikalne ke baad")
+        self.assertEqual(self.draft["offered"], ["6:00 PM"])
+        with patch("tools.understanding._label", return_value="repeat"):
+            self.assertIn("6:00 PM", self.turn("what were my options again"))
+        self.assertFalse(self.draft["pending"])
+
+    def test_explicit_preferences_skip_classifier(self):
+        with patch("tools.understanding._load") as load:
+            self.turn("haircut Monday")
+            self.turn("lunch ke baad koi slot hai")
+            self.assertEqual(self.draft["offered"], ["2:00 PM", "4:30 PM"])
+            self.turn("2 pm")
+            self.turn("thoda pehle ho sakta hai")
+            self.assertEqual(self.draft["offered"], ["10:00 AM", "11:30 AM"])
+            self.turn("2 pm for Aman")
+            self.turn("yeah go ahead")
+            self.assertFalse(self.appointments())
+            self.turn("confirm booking")
+            self.assertEqual(len(self.appointments()), 1)
+            load.assert_not_called()
+
     def test_mixed_microphone_opt_in(self):
         with patch("tools.speech.available", return_value=True), patch(
                 "tools.speech.transcribe", return_value="kal subah") as transcribe:

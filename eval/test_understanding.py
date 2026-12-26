@@ -9,6 +9,14 @@ from tools.rag_tool import local_answer
 
 
 class UnderstandingTests(TestCase):
+    def test_only_supported_and_grounded_suggestions(self):
+        for label in ("confirm booking", "2:00 PM", "evening", "later", None):
+            with patch.object(understanding, "_label", return_value=label):
+                self.assertIsNone(understanding.scheduling("Can you fit me in?"))
+        with patch.object(understanding, "_label") as infer:
+            self.assertIsNone(understanding.scheduling("yeah go ahead"))
+            infer.assert_not_called()
+
     def test_direct_match_skips_model(self):
         with patch.object(understanding, "classify") as infer:
             self.assertIn("10:00 AM", local_answer("Opening hours")["answer"])
