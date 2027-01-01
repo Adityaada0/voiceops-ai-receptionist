@@ -9,7 +9,9 @@ from pathlib import Path
 from threading import Lock
 
 
-MODEL = Path(__file__).resolve().parents[1] / "models" / "qwen2.5-0.5b-instruct-q4_k_m.gguf"
+SMALL_MODEL = Path(__file__).resolve().parents[1] / "models" / "qwen2.5-0.5b-instruct-q4_k_m.gguf"
+LARGE_MODEL = SMALL_MODEL.with_name("qwen2.5-1.5b-instruct-q4_k_m.gguf")
+MODEL = LARGE_MODEL if LARGE_MODEL.is_file() else SMALL_MODEL
 _lock = Lock()
 _BOOKING = """<|im_start|>system
 Classify a salon customer's scheduling request in English or Hinglish. Return one label only.
@@ -75,22 +77,28 @@ def available():
 @lru_cache(maxsize=1)
 def _load():
     from llama_cpp import Llama
-    model = Llama(model_path=str(MODEL), n_ctx=512, n_batch=256,
+    model = Llama(model_path=str(MODEL), n_ctx=1024, n_batch=256,
                   n_threads=2, n_threads_batch=2, n_gpu_layers=0, verbose=False)
     # Release native resources before Python clears the llama_cpp module.
     atexit.register(model.close)
     return model
 
 
-def _label(text, prompt):
+def _label(text, prompt, allowed=None):
     if not available() or not text.strip() or len(text) > 180:
         return None
     question = " ".join(text.split()).replace("<|", "").replace("|>", "")
     try:
+        options = {}
+        if allowed:
+            from llama_cpp import LlamaGrammar
+            # Only internal labels are interpolated, never customer text.
+            choices = " | ".join(f'"{item}"' for item in sorted(allowed | {"other"}))
+            options["grammar"] = LlamaGrammar.from_string("root ::= " + choices, verbose=False)
         with _lock:
             result = _load().create_completion(
                 prompt=prompt + question + _END, temperature=0, max_tokens=5,
-                stop=["<|im_end|>", "\n"],
+                stop=["<|im_end|>", "\n"], **options,
             )
         label = result["choices"][0]["text"].strip()
         return label.lower().rstrip(".")
@@ -115,12 +123,56 @@ _CUES = {
 }
 
 
-def scheduling(text):
+_FOLLOWUP = """<|im_start|>system
+Interpret a salon customer's follow-up in English or Hinglish.
+Return only the best matching label, or other if unsure.
+I need to ask my spouse => pause
+Give me time to decide => pause
+What forms of money do you accept => payment
+Is there room for my scooter => parking
+How can I reach the shop => address
+Can you travel to my apartment => home
+I need more time to get there => later
+Could we bring this forward => earlier
+Please remind me of my choices => repeat
+Can you reserve it => other
+"""
+_FOLLOWUP_CUES = {
+    "pause": r"decide|think|unsure|ask|run (?:it|this) by|double check|pooch|soch",
+    "payment": r"settle|bill|money|wallet|debit|credit",
+    "parking": r"vehicle|bike|car|scooter|motorcycle|gaadi",
+    "address": r"directions?|reach|located|landmark|metro|find (?:you|the salon)",
+    "home": r"apartment|house|doorstep|travel to|home visit",
+}
+
+
+def scheduling(text, *, selected=False, active=False):
+    """Interpret one turn. Only expose the booking stage, never stored personal data."""
     possible = {label for label, cue in _CUES.items()
                 if re.search(r"\b(?:" + cue + r")\b", text, re.I)}
+    if active:
+        extra = {label for label, cue in _FOLLOWUP_CUES.items()
+                 if re.search(r"\b(?:" + cue + r")\b", text, re.I)}
+        if selected and re.search(r"\b(?:more|extra) time to (?:get|reach|arrive|travel)\b", text):
+            extra.add("later")
+        if extra:
+            stage = "time selected" if selected else "looking for a time"
+            choices = ", ".join(sorted(extra))
+            prompt = (_FOLLOWUP + f"Current stage: {stage}. Choose from {choices}, other.\n"
+                      "<|im_end|>\n<|im_start|>user\n")
+            label = _label(text, prompt, extra)
+            if label in extra:
+                return label
+            # A failed interpretation must never leave a disputed slot confirmable.
+            if "pause" in extra:
+                return "pause"
+            if "later" in extra:
+                return "clarify"
+            return None
     if not possible:
         return None
-    label = _label(text, _BOOKING)
+    stage = "time selected" if selected else "looking for a time"
+    label = _label(text, _BOOKING + f"Booking context: {stage}.\n", possible)
     if label in possible:
         return label
     return None

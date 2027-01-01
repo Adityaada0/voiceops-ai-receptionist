@@ -1,5 +1,71 @@
 # Run VoiceOps locally
 
+For a follow-up, the local receptionist can use the last two exchanges
+to interpret a short question. Try asking about hair color prices, then
+“Is that the final amount?” The model picks a response category. Menu
+prices, contact details and calendar actions stay in Python. If the salon
+has no verified policy, Ava can offer its listed number. She cannot send
+a request to staff or guarantee that they will accept it.
+
+## Interrupting a spoken reply
+
+With headphones connected, select **Let me interrupt Ava by speaking**
+before starting a hands-free call. The mic stays active during playback.
+Sustained sound stops Ava and the next pause sends your turn automatically.
+Audio captured during uninterrupted playback is discarded in the browser.
+This uses a volume threshold, so loud background sounds or speaker echo can
+trigger it. Leave it unchecked to mute the mic during replies and use
+**Stop audio** instead. For uncertain transcripts use **Record** outside a
+call and review the text before sending.
+
+Local startup loads installed speech and intent models in the background.
+Set `VOICEOPS_PRELOAD=off` before launching to load them on demand instead.
+When both Q4_K_M files are installed, VoiceOps prefers Qwen2.5 1.5B.
+It uses 0.5B when the larger file is absent. The setup script still installs
+the smaller model. Five fixed English responses can reuse audio in memory.
+For short Hindi or Hinglish recordings, the Hindi mic uses a longer minimum
+audio window than Auto. Review names, services and dates before sending.
+
+## Trying local service recommendations
+
+In browser chat, try these messages one at a time.
+
+1. I'm getting married next week.
+2. Budget thoda kam hai.
+3. Do you take cards?
+4. 800
+5. Second one
+6. Monday at 2 pm for Priya
+7. Cancel
+
+Only use "confirm booking" if you want a real entry in your local calendar.
+The list shows up to three individually priced choices, ordered by price.
+Ranges, starting prices, and services without a matching calendar entry
+are excluded. A menu choice selects a service, not a reserved slot.
+Choosing a haircut variant still uses the shared haircut calendar.
+
+The local model composes short English follow-up questions from constrained
+phrases. The app reads prices from the Services & Prices section of
+`knowledge_base/business_faq.md` at startup. Restart after editing the menu.
+Set `VOICEOPS_LLM=off` to use the standard questions without generation.
+The recommendations apply to local browser calls and chat with a draft.
+
+## Pausing and resuming a local booking
+
+Try "haircut Monday at 2 pm for Aman", then "hang on" or "ruko".
+Ava pauses the draft and releases the microphone in hands-free mode.
+You can type questions about parking or payment while paused. Type
+"resume" or restart the call and say "resume" to recheck the calendar.
+If someone else took the slot, choose another time. Only a separate
+"confirm booking" saves the reviewed appointment. "Cancel" clears the draft.
+The draft lives on the current page. Reloading discards it. A pause
+does not reserve a slot or change an existing appointment.
+
+The optional local model selects a restricted intent label for indirect
+requests. Calendar operations and FAQ facts come from the existing Python
+tools. Replies are still templated. These changes cover local chat with a
+draft and browser calls. The separate telephone webhook is unchanged.
+
 ## First setup
 
 Use a virtual environment. The local path was tested with Python 3.14 on Windows.
@@ -12,10 +78,19 @@ python -m pip install -r requirements-local.txt
 
 On macOS or Linux activate with `source .venv/bin/activate`. If you have uv, you can use `uv pip install -r requirements-local.txt`.
 
-## Switching between English and Hinglish
+## Switching between English, Hindi and Hinglish
+
+Local browser chat and calls default to Auto. Try "मुझे सोमवार को हेयरकट चाहिए",
+"दूसरा", "मेरा नाम अमन है", then "Hinglish mein bolo" or "speak English".
+Switching keeps your draft. Say "बुकिंग पक्की करो" or "confirm kar do" to book.
+You can also choose a fixed reply language. Auto uses common phrases and script
+to estimate the language after transcription. Short replies usually keep the
+previous language. Some FAQs and less common prompts still use English.
+API clients can send language as auto, en (default), hi or hinglish on
+/chat and /call/turn. Use reply for display and speech for /tts.
 
 In local chat, try "haircut on Monday", then "gyarah se do baje ke beech",
-"pehla wala", "Aman" and "haan confirm kar do". Ava answers in English.
+"pehla wala", "Aman" and "haan confirm kar do".
 Ranges include both endpoints. "Nearest slot" searches up to 30 days,
 starting today. Picking a slot still requires confirmation before saving.
 
@@ -26,9 +101,15 @@ python -m pip install pywhispercpp==1.5.3
 python setup_multilingual.py
 ~~~
 
-Restart the server, refresh and enable **English + Hinglish mic** once.
-The model runs locally and detects language per turn. Vosk remains the
-faster default when installed. Try **Record** first because Whisper can
+Restart the server and refresh. The microphone and reply languages are independent.
+Select Hindi / Hinglish for mostly Hindi speech or English for mostly English.
+Use Auto for switching languages or English fast for Vosk.
+For faster spoken replies, enable **Prefer a fast device voice**. If the browser
+has no matching local voice, Ava uses the regular voice. The timing line shows
+the last recognition request, reply request and time to start audio playback.
+**Record** keeps the last clip in browser memory for a slower full-context retry.
+Change the microphone language before retrying if needed. Sending, starting a
+new recording or call, or leaving the page clears the clip. Whisper can
 take 20 seconds or more on a laptop CPU and mishear names, short phrases
 and mixed-language speech. Check the transcript before sending.
 
@@ -53,11 +134,12 @@ python -m pip install kokoro-onnx==0.7.0 soundfile
 python setup_heart.py
 ```
 
-Restart the server, then select **Test Heart**. Enable **Read replies aloud**
+Restart the server, then select **Test voice**. Enable **Read replies aloud**
 for spoken responses. The fixed greeting plays from disk. New answers take
 longer, especially the first time the model loads. **Stop audio** discards
 pending playback but does not interrupt computation already running on the server.
-If Heart cannot load, the page tries an installed English voice.
+Kokoro uses af_heart for English and hf_alpha for Hindi and Hinglish.
+If synthesis fails, the page tries an installed local voice for that language.
 
 ## Optional offline language model
 
@@ -94,7 +176,7 @@ These timings exclude speech recognition, playback and speech generation.
 Run `python app.py` or double-click `start-local.cmd` on Windows. Open http://127.0.0.1:8000. The Windows launcher forces local mode. Stop with Ctrl+C.
 
 1. Check that the page says Local mode. Type "Opening hours" to test chat.
-2. Select Test Heart if installed, otherwise Test voice uses a local English system voice.
+2. Select Test voice to preview the chosen language. Auto starts in English.
 3. Select Record and allow microphone access. Speak for up to 15 seconds. Check names and times before sending. Audio goes to the local server for transcription and is not saved by the application.
 4. Ask for a haircut on a future weekday, then reply with an offered time and a first name. Confirm that the appointment remains after a restart.
 5. For a callback demo, try "Call me back at 5550101010, my name is Sam". No call is placed.
@@ -146,7 +228,7 @@ Record use the same confirmation flow as hands-free calls. Starting a call
 carries the current draft into it. Ending a call clears it. Legacy clients
 that omit the draft field on /chat still use direct booking.
 
-The call assistant uses local English rules and a per-call draft. Weekday
+The call assistant uses local booking rules and a per-call draft. Weekday
 names mean their next occurrence. Say AM or PM explicitly. In noisy rooms,
 use manual Record to review the transcript first. The browser uses a simple
 volume threshold and limits each turn to about 15 seconds. No audio files

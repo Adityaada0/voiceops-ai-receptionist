@@ -62,6 +62,14 @@ def _say_time(match):
 
 
 def spoken(text):
+    text = re.sub(r"Haircut \(Men/Women\): Rs\. ([\d,]+) / Rs\. ([\d,]+)",
+                  r"Haircuts cost Rs. \1 for men and Rs. \2 for women", text, flags=re.I)
+    text = re.sub(r"(?:Rs\.?\s*|₹)(\d[\d,]*)\s*[-–—]\s*(?:Rs\.?\s*|₹)?(\d[\d,]*)",
+                  r"Rs. \1 to Rs. \2", text, flags=re.I)
+    text = re.sub(r"\b(men|man)\s*/\s*(women|woman)\b", r"\1 and \2", text, flags=re.I)
+    text = re.sub(r"\s*/year\b", " per year", text)
+    text = text.replace(" & ", " and ")
+    text = re.sub(r"\bRs\.\s*(\d+(?:,\d{3})*)", lambda m: m[1].replace(",", "") + " rupees", text)
     text = _DATE.sub(_say_date, text)
     text = _CLOCK.sub(_say_time, text)
     # No AM/PM in the source means we must not invent a time of day.

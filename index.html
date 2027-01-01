@@ -37,14 +37,21 @@ article{max-width:100%;font-size:14px}
 <small>Appointments, prices and salon information</small>
 <div class="row"><button id="call" class="voice" disabled>Start hands-free call</button>
 <small id="callHint">Local mic · Turns send automatically after a pause. Wait for “Listening”.</small></div>
+<label id="interruptOption" hidden><input type="checkbox" id="interrupt"> Let me interrupt Ava by speaking · Use headphones</label>
 <div id="chat" role="log" aria-label="Conversation"></div>
 <div class="row" id="examples">
 <button>Opening hours</button><button>Haircut prices</button><button>Haircut slots tomorrow</button>
 </div>
 <form id="form"><input id="input" aria-label="Message" placeholder="Book a haircut tomorrow at 2 pm for Priya" required maxlength="500"><button type="submit">Send</button></form>
 <div class="row"><button id="mic" disabled>Record</button><button id="test" disabled>Test voice</button><label><input type="checkbox" id="speak"> Read replies aloud</label><button id="stop" hidden>Stop audio</button></div>
-<label id="mixedOption" hidden><input type="checkbox" id="mixed"> English + Hinglish mic (beta, slower)</label>
+<label id="replyOption">Reply language
+<select id="language"><option value="auto">Auto</option><option value="en">English</option><option value="hi">हिन्दी</option><option value="hinglish">Hinglish</option></select></label>
+<label id="mixedOption" hidden>Microphone
+<select id="micMode"><option id="fastOption" value="fast">English · fast</option><option value="auto">Auto · Whisper</option><option value="hi">Hindi / Hinglish · Whisper</option><option value="en">English · Whisper</option></select></label>
+<button id="retryMic" hidden>Retry last recording · slower</button>
+<label id="quickOption" hidden><input type="checkbox" id="quick"> Prefer a fast device voice when installed</label>
 <div id="status" role="status"></div>
+<small id="timing"></small>
 <small id="hint"></small>
 </section>
 <aside><h2>Appointments</h2><small>Saved on this computer · Server time</small>
@@ -57,6 +64,11 @@ article{max-width:100%;font-size:14px}
 const $ = id => document.getElementById(id);
 let config = {}, turns = [], busy = false, recorder, audio, recording = false;
 const statusText = text => $('status').textContent = text;
+let elapsed={};
+function timed(stage,start) {
+  elapsed[stage]=((performance.now()-start)/1000).toFixed(1)+'s';
+  $('timing').textContent=Object.entries(elapsed).map(([name,time])=>name+' '+time).join(' · ');
+}
 function message(text, mine=false) {
   const p = document.createElement('p');
   p.textContent = text;
@@ -88,6 +100,9 @@ async function refresh() {
   }
 }
 let speechId = 0, callSession = null, chatDraft = {};
+function remember(history,text,reply) {
+  return [...history,{role:'user',content:text},{role:'assistant',content:reply}].slice(-8);
+}
 function quiet() {
   ++speechId;
   $('stop').hidden=true;
@@ -95,13 +110,20 @@ function quiet() {
   if(audio) { audio.onended=null; audio.pause(); URL.revokeObjectURL(audio.src); audio=null; }
 }
 $('stop').onclick = () => { quiet(); if(callSession) listen(callSession); else statusText('Audio stopped.'); };
+const language=()=>$('language').value || 'auto';
+const greeting=()=>language()==='hi' ? 'नमस्ते, मैं एवा हूँ। मैं आपकी कैसे मदद करूँ?' :
+  language()==='hinglish' ? 'हाय, मैं एवा हूँ। कैसे हेल्प करूँ?' : "Hi! I'm Ava. How can I help?";
 async function say(text) {
+  const hindi=/[\u0900-\u097f]/.test(text);
   if(recording) return;
   quiet();
   const id = speechId;
-  if(config.cloud_voice || config.heart) {
+  const voices = window.speechSynthesis?.getVoices().filter(v => v.localService && (hindi ? /^hi/i : /^en/i).test(v.lang)) || [];
+  const useDevice=config.mode==='local' && $('quick').checked && voices.length;
+  const start=performance.now();
+  if(!useDevice && (config.cloud_voice || config.heart)) {
     $('stop').hidden=false;
-    statusText(config.cloud_voice ? 'Preparing audio…' : 'Generating Heart audio locally…');
+    statusText(config.cloud_voice ? 'Preparing audio…' : 'Generating audio locally…');
     try {
       const response = await request('/tts',{text});
       const blob = await response.blob();
@@ -110,11 +132,14 @@ async function say(text) {
       audio.onended = () => {
         if(id!==speechId) return;
         quiet();
-        if(callSession) listen(callSession); else statusText('');
+        if(callSession) listen(callSession);
+        else statusText(chatDraft.paused ? 'Microphone off. Type resume or restart the call.' : '');
       };
       audio.onerror = () => { if(id===speechId && callSession) endCall('Audio failed. Try text chat.'); };
       await audio.play();
-      if(id===speechId) statusText(config.cloud_voice ? 'Ava speaking' : 'Ava speaking · Heart');
+      if(id===speechId) timed('Voice',start);
+      if(id===speechId) statusText(hindi ? 'Ava speaking · Hindi' : config.cloud_voice ? 'Ava speaking' : 'Ava speaking · Heart');
+      if(id===speechId) monitorPlayback();
       return;
     } catch {
       if(id!==speechId || recording) return;
@@ -122,17 +147,26 @@ async function say(text) {
       statusText('Using an installed voice instead.');
     }
   }
-  const voices = window.speechSynthesis?.getVoices().filter(v => v.localService && /^en/i.test(v.lang)) || [];
-  if(!voices.length) return endCall('No local English voice found. Install a system voice or use text.');
+  if(!voices.length) return endCall('No matching local voice found. Install a system voice or use text.');
   const line = new SpeechSynthesisUtterance(text);
   line.voice = voices.find(v => v.lang==='en-IN') || voices[0];
   const fallbackId = speechId;
-  line.onend = () => { if(callSession && speechId===fallbackId) listen(callSession); };
+  line.onstart = () => {
+    if(speechId!==fallbackId) return;
+    timed('Voice',start);
+    statusText('Ava speaking · device voice');
+    monitorPlayback();
+  };
+  line.onend = () => {
+    if(speechId!==fallbackId) return;
+    $('stop').hidden=true;
+    if(callSession) listen(callSession);
+  };
   line.onerror = () => { if(speechId===fallbackId) endCall('Speech unavailable. Use text.'); };
   $('stop').hidden=false;
   speechSynthesis.speak(line);
 }
-$('test').onclick = () => say("Hi! I'm Ava. How can I help?");
+$('test').onclick = () => say(greeting());
 $('speak').onchange = () => { if(!$('speak').checked) quiet(); };
 $('examples').onclick = e => {
   if(e.target.tagName==='BUTTON' && !busy && !recording && !callSession) {
@@ -149,22 +183,59 @@ $('form').onsubmit = async e => {
     return callTurn(callSession,text);
   }
   if(busy || recording || !text) return;
+  forgetRecording();
   quiet();
   busy=true;
   $('input').value='';
   message(text,true);
   statusText('Checking…');
   try {
-    const result = await (await request('/chat',{message:text,history:turns,draft:chatDraft})).json();
+    const start=performance.now();
+    const result = await (await request('/chat',{message:text,language:language(),history:turns,draft:chatDraft})).json();
+    timed('Reply',start);
     chatDraft=result.draft || {};
     message(result.reply);
-    turns.push({role:'user',content:text},{role:'assistant',content:result.reply});
-    turns=turns.slice(-8);
+    turns=remember(turns,text,result.reply);
     statusText('Reply via '+result.mode);
     if($('speak').checked) say(result.speech || result.reply);
     refresh().catch(()=>statusText('Refresh to check your appointments.'));
   } catch(err) { statusText(err.message); }
   finally {busy=false;}
+};
+let lastPCM=null;
+function forgetRecording() {
+  lastPCM=null;
+  $('retryMic').hidden=true;
+}
+const micSettings={echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1};
+async function recognize(pcm,full=false) {
+  elapsed={};
+  const start=performance.now();
+  const mode=$('micMode').value || 'fast';
+  const lang=mode==='fast' ? 'en' : mode;
+  const path=mode==='fast' && !full ? '/transcribe' :
+    '/transcribe?mixed=true&language='+lang+'&full='+full;
+  const result=await (await request(path,pcm)).json();
+  timed('Mic',start);
+  return result;
+}
+async function reviewRecording(full) {
+  const original=$('input').value;
+  $('retryMic').disabled=true;
+  try {
+    const result=await recognize(lastPCM,full);
+    if(original!==$('input').value) return statusText('Kept your edits.');
+    if(result.text) { $('input').value=result.text; $('input').focus(); }
+    statusText(result.text ? 'Check the transcript, then press Send.' : 'Unclear audio. Try another mic language or record again.');
+  } finally { $('retryMic').disabled=false; }
+}
+$('retryMic').onclick=async()=>{
+  if(!lastPCM || busy || recording || callSession) return;
+  busy=true;
+  statusText('Retrying locally with full context. This may take 30 seconds or more.');
+  try { await reviewRecording(true); }
+  catch(err) { statusText(err.message); }
+  finally { busy=false; }
 };
 $('mic').onclick = async () => {
   if(busy || callSession) return;
@@ -173,7 +244,8 @@ $('mic').onclick = async () => {
   recording=true;
   let stream;
   try {
-    stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    forgetRecording();
+    stream=await navigator.mediaDevices.getUserMedia({audio:micSettings});
     const chunks=[];
     recorder=new MediaRecorder(stream);
     recorder.ondataavailable=e=>chunks.push(e.data);
@@ -182,9 +254,10 @@ $('mic').onclick = async () => {
       stream.getTracks().forEach(t=>t.stop());
       statusText('Transcribing on this computer…');
       try {
-        const result=await transcribe(chunks);
-        if(result.text) { $('input').value=result.text; $('input').focus(); }
-        statusText(result.text ? 'Check the transcript, then press Send.' : 'No speech detected. Try again.');
+        lastPCM=await decodeRecording(chunks);
+        $('retryMic').hidden=!config.multilingual;
+        await reviewRecording(false);
+        if(!config.multilingual) forgetRecording();
       } catch(err) { statusText(err.message); }
       finally { recording=false; $('mic').textContent='Record'; }
     };
@@ -194,11 +267,11 @@ $('mic').onclick = async () => {
     statusText('Listening · up to 15 seconds');
   } catch { recording=false; stream?.getTracks().forEach(t=>t.stop()); statusText('Microphone unavailable. You can type instead.'); }
 };
-async function transcribe(chunks) {
+async function decodeRecording(chunks) {
   const ctx=new OfflineAudioContext(1,1,16000);
   const data=await ctx.decodeAudioData(await new Blob(chunks).arrayBuffer());
   const pcm=Int16Array.from(data.getChannelData(0),v=>Math.max(-1,Math.min(1,v))*32767);
-  return (await request($('mixed').checked ? '/transcribe?mixed=true' : '/transcribe',pcm.buffer)).json();
+  return pcm.buffer;
 }
 function stopListening(s) {
   clearInterval(s.timer);
@@ -206,6 +279,7 @@ function stopListening(s) {
     s.rec.onstop=null;
     s.rec.stop();
   }
+  s.rec=null;
   s.stream?.getAudioTracks().forEach(t=>t.enabled=false);
 }
 function endCall(note='Call ended. You can still type.') {
@@ -217,6 +291,7 @@ function endCall(note='Call ended. You can still type.') {
     s.stream?.getTracks().forEach(t=>t.stop());
     s.ctx?.close();
     $('call').textContent='Start hands-free call';
+    $('interrupt').disabled=false;
     $('mic').disabled=!config.microphone;
     $('test').disabled=$('speak').disabled=false;
     $('examples').hidden=false;
@@ -232,32 +307,50 @@ async function callTurn(s,text) {
   message(text,true);
   statusText('Checking…');
   try {
-    const result=await (await request('/call/turn',{message:text,draft:s.draft})).json();
+    const start=performance.now();
+    const result=await (await request('/call/turn',{message:text,language:language(),draft:s.draft,history:s.history})).json();
     if(s!==callSession) return;
+    timed('Reply',start);
     s.draft=result.draft;
+    s.history=remember(s.history,text,result.reply);
     message(result.reply);
     refresh().catch(()=>{});
+    if(s.draft.paused) {
+      // Release the microphone while the caller checks with someone else.
+      // Keep the unsaved draft on this page, even after the recording timeout.
+      chatDraft=s.draft;
+      turns=s.history;
+      endCall('Booking paused. Type resume or restart the call.');
+      await say(result.speech);
+      if(!callSession) statusText('Microphone off. Type resume or restart the call.');
+      return;
+    }
     s.waiting=false;
     await say(result.speech);
   } catch(err) { if(s===callSession) endCall(err.message); }
 }
-function listen(s) {
+function monitorPlayback() {
+  if(callSession?.interrupt) listen(callSession,true);
+}
+function listen(s,monitoring=false) {
   if(s!==callSession) return;
   stopListening(s);
   s.stream.getAudioTracks().forEach(t=>t.enabled=true);
   s.stream.getAudioTracks().forEach(t=>t.onended=()=>{if(callSession===s) endCall('Microphone disconnected.');});
   const chunks=[], samples=new Float32Array(s.analyser.fftSize);
   const rec=s.rec=new MediaRecorder(s.stream);
-  let start=performance.now(), lastVoice=0, active=0;
+  let start=performance.now(), lastVoice=0, active=0, streak=0, skip=0;
   rec.ondataavailable=e=>chunks.push(e.data);
-  rec.onerror=()=>{if(s===callSession) endCall('Microphone stopped.');};
+  rec.onerror=()=>{if(s===callSession && s.rec===rec) endCall('Microphone stopped.');};
   rec.onstop=async()=>{
     if(s!==callSession || s.rec!==rec) return;
     if(active<3) return endCall('No speech detected. Start a new call to retry.');
     s.waiting=true;
     statusText('Transcribing locally…');
     try {
-      const result=await transcribe(chunks);
+      const pcm=await decodeRecording(chunks);
+      if(s!==callSession || s.rec!==rec) return;
+      const result=await recognize(pcm.slice(skip));
       if(s!==callSession) return;
       s.waiting=false;
       if(!result.text) return listen(s);
@@ -265,13 +358,28 @@ function listen(s) {
     } catch(err) { if(s===callSession) endCall(err.message); }
   };
   rec.start();
-  statusText('Listening · Pause after speaking');
+  statusText(monitoring ? 'Ava speaking · Mic on for interruptions' : 'Listening · Pause after speaking');
   s.timer=setInterval(()=>{
+    if(s!==callSession || s.rec!==rec) return;
     s.analyser.getFloatTimeDomainData(samples);
     const rms=Math.sqrt(samples.reduce((sum,x)=>sum+x*x,0)/samples.length);
     const now=performance.now();
+    if(monitoring) {
+      // Discard playback-only recordings. Keep the start of an interruption.
+      streak=rms>0.045 ? streak+1 : 0;
+      if(streak<4) {
+        if(now-start>3000 && !streak) listen(s,true);
+        return;
+      }
+      monitoring=false;
+      // 16 kHz, 16-bit mono. Keep the onset, discard earlier playback.
+      skip=2*Math.max(0,Math.floor((now-start-420)*16));
+      active=streak;
+      quiet();
+      statusText('Listening · Pause after speaking');
+    }
     if(rms>0.018) { lastVoice=now; active++; }
-    if((active>=3 && now-lastVoice>950) || now-start>14500) {
+    if((active>=3 && now-lastVoice>1300) || now-start>14500) {
       clearInterval(s.timer);
       s.stream.getAudioTracks().forEach(t=>t.enabled=false);
       if(rec.state==='recording') rec.stop();
@@ -282,43 +390,48 @@ $('call').onclick=async()=>{
   if(callSession) return endCall();
   if(recording || busy) return statusText('Finish the current request first.');
   quiet();
-  const s=callSession={draft:chatDraft,waiting:true};
+  const s=callSession={draft:chatDraft,history:turns,waiting:true,interrupt:$('interrupt').checked};
+  $('interrupt').disabled=true;
   $('call').textContent='End call';
   $('callHint').textContent='Microphone active · Turns send automatically. Say “confirm booking” to save.';
+  if(s.interrupt) $('callHint').textContent='Mic stays on while Ava speaks. Speak to interrupt. Turns send automatically.';
   $('mic').disabled=$('test').disabled=$('speak').disabled=true;
   $('examples').hidden=true;
   try {
     s.ctx=new AudioContext();
     await s.ctx.resume();
     if(s!==callSession) return;
-    s.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+    forgetRecording();
+    s.stream=await navigator.mediaDevices.getUserMedia({audio:micSettings});
     if(s!==callSession) return s.stream.getTracks().forEach(t=>t.stop());
     s.analyser=s.ctx.createAnalyser();
     s.ctx.createMediaStreamSource(s.stream).connect(s.analyser);
     chatDraft={};
+    turns=[];
     stopListening(s);
     s.waiting=false;
     if(s.draft.service || s.draft.day || s.draft.time || s.draft.name) listen(s);
-    else await say("Hi! I'm Ava. How can I help?");
+    else await say(greeting());
   } catch { if(s===callSession) endCall('Could not start a call. Check the microphone permission.'); }
 };
-window.addEventListener('pagehide',()=>{if(callSession) endCall();});
+window.addEventListener('pagehide',()=>{forgetRecording();if(callSession) endCall();});
 async function init() {
   config=await (await request('/health')).json();
-  $('test').textContent=config.heart && !config.cloud_voice ? 'Test Heart' : 'Test voice';
+  $('test').textContent='Test voice';
   $('test').disabled=false;
   $('mode').textContent=config.mode==='local' ? '● Local mode' : 'Cloud providers enabled';
   if(config.mode==='local' && config.local_classifier) $('mode').textContent+=' · Qwen scheduling + FAQ';
   $('mic').disabled=!config.microphone;
   $('call').disabled=!config.microphone || config.mode!=='local' || !window.MediaRecorder;
+  $('interruptOption').hidden=$('call').disabled;
   if($('call').disabled) $('callHint').textContent='Hands-free calls need local mode, speech recognition and browser recording support.';
   $('mixedOption').hidden=!config.multilingual;
-  $('mixed').checked=config.multilingual && !config.english;
-  $('mixed').disabled=!config.english;
-  $('mixed').onchange=()=>{
-    $('hint').textContent=config.microphone ? ($('mixed').checked ? 'Offline Whisper can take 20+ seconds. Try Record and check the transcript before sending.' : 'Offline English mic. You can also type in Hinglish.') : 'Text available. See the run guide to enable local voice input.';
-  };
-  $('mixed').onchange();
+  $('replyOption').hidden=config.mode!=='local';
+  $('quickOption').hidden=config.mode!=='local' || !window.speechSynthesis;
+  $('fastOption').disabled=!config.english;
+  $('micMode').value=config.multilingual ? 'auto' : 'fast';
+  $('hint').textContent=config.multilingual ? 'Choose the language you speak. Record lets you edit or retry before sending. Whisper can take 20+ seconds.' :
+    config.microphone ? 'English mic only. You can also type in Hindi or Hinglish.' : 'Text available. See the run guide to enable local voice input.';
   window.speechSynthesis?.getVoices();
   await refresh();
 }

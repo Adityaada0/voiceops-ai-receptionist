@@ -9,6 +9,14 @@ from tools.rag_tool import local_answer
 
 
 class UnderstandingTests(TestCase):
+    def test_at_home_visits_match_the_salon_policy(self):
+        with patch.dict(os.environ, VOICEOPS_LLM="off"):
+            policy = local_answer("home service")["context"]
+            self.assertTrue(policy)
+            for question in ("Could you come over to my house?", "Can a barber visit our hotel?"):
+                self.assertEqual(local_answer(question)["context"], policy)
+            self.assertFalse(local_answer("Can a plumber visit my flat?")["context"])
+
     def test_only_supported_and_grounded_suggestions(self):
         for label in ("confirm booking", "2:00 PM", "evening", "later", None):
             with patch.object(understanding, "_label", return_value=label):

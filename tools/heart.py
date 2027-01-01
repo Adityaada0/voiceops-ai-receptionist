@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 from threading import Lock
 
+from tools.languages import DEV
+
 ROOT = Path(__file__).resolve().parents[1] / "models"
 MODEL = ROOT / "kokoro-v1.0.int8.onnx"
 VOICES = ROOT / "voices-v1.0.bin"
@@ -29,7 +31,8 @@ def render(text):
     import soundfile
     # Heart pauses between dotted initials and pronounces plain "AM" like "I am".
     text = re.sub(r"\b([ap])\.m\b", lambda m: "eigh em" if m[1] == "a" else "pee em", text)
-    samples, rate = engine().create(text, voice="af_heart", lang="en-us", speed=1.0)
+    voice, lang = ("hf_alpha", "hi") if DEV.search(text) else ("af_heart", "en-us")
+    samples, rate = engine().create(text, voice=voice, lang=lang, speed=1.0)
     buf = BytesIO()
     soundfile.write(buf, samples, rate, format="WAV", subtype="PCM_16")
     return buf.getvalue()
@@ -42,7 +45,22 @@ def greeting():
     return render(GREETING)
 
 
+FIXED = frozenset({
+    "Which service would you like?",
+    "Which service would you like me to check?",
+    "Please give me one choice at a time.",
+    "There's nothing to confirm yet.",
+    "I've cleared the request. No appointment was changed.",
+})
+_clips = {}
+
+
 def synthesize(text):
     with _lock:
-        # Never save or cache customer details.
-        return greeting() if text == GREETING else render(text)
+        if text == GREETING:
+            return greeting()
+        if text not in FIXED:
+            return render(text)
+        if text not in _clips:
+            _clips[text] = render(text)
+        return _clips[text]

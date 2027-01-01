@@ -97,16 +97,44 @@ def local_answer(question):
     return direct
 
 
+_HOME_VISIT = re.compile(
+    r"\b(?:you|stylist|hairdresser|barber)\s+(?:come|travel|visit)"
+    r"(?:\s+(?:over|out))?(?:\s+to)?\s+(?:my|our)\s+"
+    r"(?:home|house|flat|apartment|place|hotel|residence)\b", re.I)
+
+
+def practical_topic(question):
+    """Recognize short visitor questions even while a booking is in progress."""
+    words = set(re.findall(r"[a-z]+", question.lower()))
+    if _HOME_VISIT.search(question):
+        return "home service"
+    vehicle = words.intersection({"bike", "car", "gaadi", "vehicle", "scooter", "motorcycle"})
+    if vehicle and words.intersection({"leave", "park", "rakh", "khadi", "khada"}):
+        return "parking"
+    if "parking" in words or ("park" in words and words.intersection(
+            {"can", "where", "may", "car", "bike", "gaadi", "gadi", "vehicle", "kar"})):
+        return "parking"
+    if words.intersection({"payment", "pay", "upi", "cash", "cards"}) or (
+            "card" in words and len(words) > 1):
+        return "payment"
+    return None
+
+
 def keyword_answer(question):
     """Resolve aliases to lines from the same editable knowledge base."""
     aliases = {
         "timings": ("hours", "open", "close", "timing", "sunday"),
         "address": ("where", "location", "located", "address"),
         "cancellation": ("cancel", "cancellation"),
-        "payment": ("pay", "cash", "upi", "card"),
+        "payment": ("pay", "cash", "upi", "card", "cards"),
         "first visit": ("offer", "discount"),
     }
     words = set(re.findall(r"[a-z]+", question.lower()))
+    if _HOME_VISIT.search(question):
+        words.update(("home", "service"))
+    # A visit alone doesn't imply a first-visit discount.
+    if "first" not in words:
+        words.discard("visit")
     if words.intersection({"park", "car", "vehicle", "cars", "bike"}):
         words.add("parking")
     if words.intersection({"dye", "dyeing", "colouring", "coloring"}):
@@ -138,4 +166,12 @@ def keyword_answer(question):
 
 
 def answer(text):
+    # Use the editable business facts, including any changes to payment methods.
+    if text.startswith("Payment: ") and text.endswith(" accepted"):
+        methods = text.removeprefix("Payment: ").removesuffix(" accepted").split(", ")
+        if len(methods) >= 2:
+            text = "You can pay by " + ", ".join(methods[:-1]) + " or " + methods[-1] + "."
+    if text.startswith("Parking available at "):
+        location = text.removeprefix("Parking available at ").rstrip(".")
+        text = "You can park in the basement." if location == "basement" else f"Parking is at {location}."
     return {"answer": text, "context": text, "source": "local_faq"}

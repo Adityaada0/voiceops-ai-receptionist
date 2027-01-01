@@ -3,11 +3,14 @@ FastAPI App - Main entry for:
 - Local chat demo (browser)
 - Twilio voice webhook (real phone calls)
 """
+import asyncio
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Form
 from fastapi.responses import HTMLResponse, JSONResponse, Response, FileResponse
 from fastapi.concurrency import run_in_threadpool
 from pathlib import Path
-from tools import heart, speech, understanding
+from typing import Literal
+from tools import heart, languages, speech, understanding
 from tools.spoken import spoken
 from tools.conversation import Draft, Turn, respond
 import logging
@@ -21,9 +24,39 @@ from agent import run_agent, local_mode
 from tools.calendar_tool import get_booked_appointments
 from tools.crm_tool import get_leads
 
-app = FastAPI(title="VoiceOps Receptionist")
+def warm_models():
+    # Share the request locks so a first call cannot load a second copy.
+    for name, enabled, lock, load in (
+        ("Whisper", speech.multilingual, speech._lock, speech.whisper),
+        ("Qwen", understanding.available, understanding._lock, understanding._load),
+        ("Heart", heart.available, heart._lock, heart.engine),
+        ("Vosk", speech.english, speech._lock, lambda: speech.load_model(speech.model_path())),
+    ):
+        try:
+            if enabled():
+                with lock:
+                    load()
+                logging.info("%s ready", name)
+        except Exception:
+            logging.exception("Could not preload %s", name)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    task = None
+    if local_mode() and os.getenv("VOICEOPS_PRELOAD", "on").lower() != "off":
+        task = asyncio.create_task(asyncio.to_thread(warm_models))
+    try:
+        yield
+    finally:
+        if task:
+            await task
+
+
+app = FastAPI(title="VoiceOps Receptionist", lifespan=lifespan)
 
 class ChatReq(BaseModel):
+    language: languages.Mode = "en"
     message: str
     history: list = []
     draft: Draft | None = None
@@ -37,14 +70,16 @@ def cloud_voice():
 
 @app.post("/tts")
 def tts(req: TTSReq):
-    text = spoken(req.text.strip()[:500])
+    raw = req.text.strip()[:500]
+    hindi = bool(languages.DEV.search(raw))
+    text = languages.spoken_hi(raw) if hindi else spoken(raw)
     if not text:
         return JSONResponse({"error": "empty text"}, status_code=400)
-    if not cloud_voice():
+    if hindi or not cloud_voice():
         if heart.available():
             try:
                 return Response(content=heart.synthesize(text), media_type="audio/wav",
-                                headers={"X-TTS": "af_heart", "Cache-Control": "no-store"})
+                                headers={"X-TTS": "hf_alpha" if hindi else "af_heart", "Cache-Control": "no-store"})
             except Exception:
                 logging.exception("Heart synthesis failed")
         return JSONResponse({"error": "Local Heart voice unavailable."}, status_code=503)
@@ -72,7 +107,8 @@ def home():
 
 
 @app.post("/transcribe")
-async def transcribe(request: Request, mixed: bool = False):
+async def transcribe(request: Request, mixed: bool = False,
+                     language: Literal["auto", "hi", "en"] = "auto", full: bool = False):
     if not speech.available():
         return JSONResponse({"error": "Install Vosk or Whisper and its model first."}, status_code=503)
     if request.headers.get("content-type") != "application/octet-stream":
@@ -85,6 +121,8 @@ async def transcribe(request: Request, mixed: bool = False):
     if not pcm or len(pcm) % 2:
         return JSONResponse({"error": "Invalid recording."}, status_code=400)
     try:
+        if full or language != "auto":
+            return {"text": await run_in_threadpool(speech.transcribe, bytes(pcm), True, language, full)}
         if mixed:
             return {"text": await run_in_threadpool(speech.transcribe, bytes(pcm), True)}
         return {"text": await run_in_threadpool(speech.transcribe, bytes(pcm))}
@@ -100,7 +138,8 @@ def call_turn(turn: Turn):
 @app.post("/chat")
 def chat(req: ChatReq):
     if local_mode() and req.draft is not None:
-        return {"mode": "local", **respond(Turn(message=req.message, draft=req.draft))}
+        return {"mode": "local", **respond(Turn(message=req.message, language=req.language,
+                                               draft=req.draft, history=req.history[-8:]))}
     result = run_agent(req.message, req.history)
     result["speech"] = spoken(result["reply"])
     return result

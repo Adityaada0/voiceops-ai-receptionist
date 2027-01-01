@@ -8,10 +8,10 @@ from pydantic import BaseModel, Field
 from tools.calendar_tool import book_appointment, check_availability, parse_clock, service_key
 from tools.local_router import CLOCK, DAY, HOURS, IGNORE, NAME, SERVICE, clock_text, route
 from tools.crm_tool import log_lead
-from tools.rag_tool import local_answer
+from tools.rag_tool import keyword_answer, local_answer, practical_topic
 from tools.spoken import spoken
-from tools import understanding
-from tools.booking_language import NEAREST, WINDOW, bounds, minutes, normalize, offered_time
+from tools import advice, dialogue, languages, prices, understanding
+from tools.booking_language import NEAREST, WINDOW, bounds, minutes, normalize, offered_time, replace_rejected_time
 
 WEEK = "monday tuesday wednesday thursday friday saturday sunday".split()
 WHEN = re.compile(r"\b(?:day after tomorrow|tonight)\b|" + DAY.pattern + r"|\b(?:" + "|".join(WEEK) + r")\b")
@@ -21,6 +21,12 @@ PERIOD_CLOCK = re.compile(
     r"(?: o'clock)? (?:in the |this )?(morning|afternoon|evening|tonight)\b"
 )
 CHOICE = re.compile(r"\b(first|second|third|fourth|fifth|last|earliest|latest|that one)\b")
+PAUSE = re.compile(
+    r"^(?:please )?(?:hold on|hang on|one moment|give me (?:a |one )?(?:minute|second)|"
+    r"let me (?:check|think|ask)|not yet|abhi nahi|ruko|ruk jao|ek minute|pause)\b"
+    r"|^(?:wait|wait please|just a second)$"
+)
+RESUME = re.compile(r"(?:resume|continue|go back|let's continue|i'm ready|aage badho|chalo)(?: please)?")
 POSITIONS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4,
              "earliest": 0, "latest": -1, "last": -1, "that one": 0}
 NOT_NAMES = IGNORE.union(HOURS, WEEK, {"at", "in", "an", "any", "another", "some",
@@ -46,11 +52,22 @@ def resolve_day(value):
 
 
 class Draft(BaseModel):
+    hair_advice: bool = False
+    scalp_concern: bool = False
+    hygiene_question: bool = False
+    hygiene_required: bool = False
+    payment_choice: Literal["", "card", "cash", "upi"] = ""
+    price_topic: str = Field(default="", max_length=100)
+    reply_language: languages.Language = "en"
     service: str = ""
     day: str = ""
     time: str = ""
     name: str = ""
     pending: bool = False
+    paused: bool = False
+    wedding: bool = False
+    asking_budget: bool = False
+    menu: list[str] = Field(default_factory=list, max_length=3)
     period: Literal["", "morning", "afternoon", "evening"] = ""
     offered: list[str] = Field(default_factory=list, max_length=12)
     window: tuple[int, int] | None = None
@@ -58,20 +75,73 @@ class Draft(BaseModel):
 
 
 class Turn(BaseModel):
+    history: list = Field(default_factory=list, max_length=8)
+    language: languages.Mode = "en"
     message: str = Field(max_length=500)
     draft: Draft = Field(default_factory=Draft)
 
 
 def respond(turn: Turn):
     draft = turn.draft.model_copy()
-    msg = normalize(turn.message)
+    lang, switch = languages.choose(turn.message, turn.language, draft.reply_language)
+    draft.reply_language = lang
+    msg = replace_rejected_time(normalize(turn.message), draft.time)
     msg = re.sub(r"^no[, ]+(?=(?:actually|make it|change|switch|i meant|let's)\b)", "", msg)
 
-    def answer(text, clear=False):
-        return {"reply": text, "speech": spoken(text), "draft": Draft() if clear else draft}
+    def answer(text, clear=False, key=None, **values):
+        localized = None
+        if lang != "en":
+            localized = (languages.render(lang, key, draft, **values) if key
+                         else languages.local_fact(lang, text, draft))
+        reply, speech = localized or (text, spoken(text))
+        return {"reply": reply, "speech": speech, "language": lang if localized else "en",
+                "draft": Draft(reply_language=lang) if clear else draft}
 
-    if re.search(r"\b(no|cancel|stop|never|don't|dont|not|forget|start over)\b", msg):
-        return answer("I've cleared the request. No appointment was changed.", clear=True)
+    if switch:
+        return answer("Of course. I'll speak English.", key="switch")
+
+    if re.fullmatch(r"(?:please )?(?:cancel(?: booking)?|start over|forget it|stop|never mind)", msg):
+        return answer("I've cleared the request. No appointment was changed.", clear=True, key="cancel")
+    guidance = advice.follow_up(msg, draft)
+    if guidance:
+        return answer(guidance)
+
+    if dialogue.repair_needed(msg):
+        return answer(dialogue.clarify(turn.history, draft, msg))
+    if re.search(r"\b(?:i'm|i am|i feel) (?:torn|unsure|uncertain|undecided|not sure)\b|"
+                 r"\b(?:don't know|dont know|can't decide|no idea) (?:what|which|how|if|whether)\b", msg):
+        return answer(dialogue.unresolved(turn.history, draft, msg))
+
+    if not (CLOCK.search(msg) or WHEN.search(msg) or draft.asking_budget):
+        quote = prices.explain(msg, draft.price_topic, draft.service)
+        if quote:
+            draft.price_topic, text = quote
+            if lang != "en" and draft.price_topic == "haircut":
+                return answer(keyword_answer("haircut")["answer"])
+            return answer(text)
+    draft.price_topic = ""
+
+    def pause():
+        draft.paused = True
+        draft.pending = False
+        return answer("Take your time. Nothing is booked yet. Type 'resume' or restart the call and say 'resume'.", key="pause")
+
+    if draft.service and PAUSE.search(msg) and not re.search(r"\b(cancel|start over|forget)\b", msg):
+        return pause()
+    if re.search(r"\b(no|nahi|cancel|stop|never|don't|dont|not|forget|start over)\b", msg):
+        return answer("I've cleared the request. No appointment was changed.", clear=True, key="cancel")
+    resuming = draft.paused and bool(RESUME.fullmatch(msg))
+    if resuming:
+        # Fall through to the same calendar check used for a new selection.
+        draft.paused = draft.pending = False
+        msg = ""
+    elif draft.paused:
+        draft.pending = False
+        topic = practical_topic(msg)
+        info = keyword_answer(topic or msg)
+        if info["source"] != "fallback" and not (CLOCK.search(msg) or WHEN.search(msg)):
+            return answer(info["answer"] + " Type 'resume' to continue.")
+        return answer("Your request is paused. Type 'resume' to review it or 'cancel' to clear it.", key="pause")
     if re.search(r"\b(call me back|callback|call back)\b", msg):
         decision = route(msg, [])
         if decision["tool_calls"]:
@@ -83,15 +153,43 @@ def respond(turn: Turn):
         return answer("Did you mean confirm? Say 'confirm booking' to save it, or 'cancel'.")
     if re.fullmatch(r"(?:yes[, ]+)?confirm(?: booking)?(?: kar do)?", msg):
         if not draft.pending or not all((draft.service, draft.day, draft.time, draft.name)):
-            return answer("There's nothing to confirm yet.")
+            return answer("There's nothing to confirm yet.", key="none")
         result = book_appointment(draft.name, draft.day, draft.time, draft.service)
-        return answer(result["message"], clear=True)
+        return answer(result["message"], clear=True, key="booked" if result["success"] else "unavailable",
+                      code=result.get("appointment_id", ""))
     if re.fullmatch(r"(?:and )?(?:every?thing is good|all good|that's all|thanks|thank you|great|perfect)", msg):
         return answer("You're welcome! Say confirm booking when you're ready." if draft.pending
-                      else "You're welcome! Let me know if you need anything else.")
+                      else "You're welcome! Let me know if you need anything else.",
+                      key="review" if draft.pending else "welcome")
+    if not (resuming or CLOCK.search(msg) or re.search(r"\b(book|reserve|schedule)\b", msg)):
+        suggestion = advice.suggest(msg, draft)
+        if suggestion:
+            if draft.asking_budget and not suggestion.startswith("I couldn't find"):
+                return answer(suggestion, key="budget")
+            if draft.wedding and not draft.menu and not draft.asking_budget:
+                return answer(suggestion, key="wedding")
+            return answer(suggestion)
+    menu_choice = advice.choose_service(msg, draft)
+    if menu_choice == "":
+        return answer("Which service did you mean? Please say its name.", key="service")
+    if menu_choice:
+        msg = menu_choice
+    elif draft.menu and msg in ("yes", "yes please", "sure", "ok", "okay"):
+        if draft.hair_advice and all(item.startswith("Haircut (") for item in draft.menu):
+            msg = "haircut"
+        elif len(draft.menu) > 1:
+            return answer("Which service would you like me to check?", key="service")
+        else:
+            msg = advice.choose_service("that one", draft)
     nearest = bool(NEAREST.search(msg)) or (msg == "earliest" and not draft.offered)
+    topic = practical_topic(msg)
+    if topic and not (nearest or CLOCK.search(msg) or WHEN.search(msg) or NAME.search(msg)):
+        return answer(local_answer(topic)["answer"])
     if not nearest and re.search(r"\b(hours|opening|timings|price|cost|prices|where|parking|payment|how much|address|cancellation|how long|how late|open|closed|close|discounts?|offers?|group bookings|home service)\b", msg):
-        return answer(local_answer(msg)["answer"])
+        info = local_answer(msg)
+        if not info["context"]:
+            return answer(dialogue.unresolved(turn.history, draft, msg))
+        return answer(info["answer"])
     services = SERVICE.findall(msg)
     days = [match[0] for match in WHEN.finditer(msg)]
     timed = PERIOD_CLOCK.sub(
@@ -120,18 +218,31 @@ def respond(turn: Turn):
             or sum(map(bool, (times, choices, windows))) > 1):
         draft.pending = False
         draft.time = ""
-        return answer("Please give me one choice at a time.")
+        return answer("Please give me one choice at a time.", key="retry")
     # Only interpret preferences. Dates, names, exact times and confirmation
     # must come from the caller. Never route generated text back into respond.
     intent = None
-    if ((draft.service or services) and not any((times, names, periods, choices, nearest, windows, selected))
+    if (not resuming and (draft.service or services) and not any((times, names, periods, choices, nearest, windows, selected))
             and not re.search(r"\b(?:confirm|conform|or|another day|different day)\b", msg)):
-        if re.fullmatch(r"(?:thoda|thodi) (?:aur )?pehle(?: ho sakta hai| milega)?", msg):
+        if draft.time and re.search(r"\b(?:too late|bahut late|bahut der|sooner|(?:thoda|thodi) (?:aur )?pehle)\b", msg):
+            intent = "earlier"
+        elif draft.time and re.search(r"\b(?:too early|bahut jaldi)\b", msg):
+            intent = "later"
+        elif re.fullmatch(r"(?:thoda|thodi) (?:aur )?pehle(?: ho sakta hai| milega)?", msg):
             intent = "earlier"
         elif re.fullmatch(r"(?:thoda|thodi) (?:aur )?(?:late|baad mein)(?: ho sakta hai| milega)?", msg):
             intent = "later"
         else:
-            intent = understanding.scheduling(msg)
+            intent = understanding.scheduling(msg, selected=bool(draft.time), active=bool(draft.service))
+    if intent == "pause":
+        return pause()
+    if intent == "clarify":
+        draft.time = ""
+        draft.pending = False
+        return answer("Would a later time work better? Please tell me a time with AM or PM.")
+    if intent in ("parking", "payment", "address", "home"):
+        topic = "home service" if intent == "home" else intent
+        return answer(keyword_answer(topic)["answer"])
     if intent == "soonest":
         nearest = True
     elif intent in ("morning", "afternoon", "evening"):
@@ -139,11 +250,11 @@ def respond(turn: Turn):
     elif intent == "repeat" and draft.day and not (days or services):
         if draft.pending:
             return answer(f"{draft.service.title()} for {draft.name} on {draft.day} at {draft.time}. "
-                          "Say confirm booking, or cancel.")
+                          "Say confirm booking, or cancel.", key="review")
         if draft.time:
-            return answer(f"You chose {draft.time} on {draft.day}. What first name should I use?")
+            return answer(f"You chose {draft.time} on {draft.day}. What first name should I use?", key="name")
         if draft.offered:
-            return answer(f"On {draft.day}, I offered " + ", ".join(draft.offered) + ". Which works?")
+            return answer(f"On {draft.day}, I offered " + ", ".join(draft.offered) + ". Which works?", key="slots")
     elif intent in ("earlier", "later") and not (days or services):
         anchor = draft.time or (draft.offered[0] if len(draft.offered) == 1 else "")
         draft.pending = False
@@ -156,25 +267,35 @@ def respond(turn: Turn):
         draft.offered = []
     else:
         intent = None
-    if not any((services, days, times, names, periods, choices, nearest, windows, selected, intent)):
+    if not any((resuming, services, days, times, names, periods, choices, nearest, windows, selected, intent)):
+        if msg in ("hi", "hello", "hey"):
+            return answer("Hi! I'm Ava. How can I help?", key="hello")
+        if not draft.service and not draft.pending:
+            info = keyword_answer(msg)
+            if info["source"] != "fallback":
+                return answer(info["answer"])
+            return answer(dialogue.unresolved(turn.history, draft, msg))
         if draft.pending and re.search(r"\b(actually|instead|change|later|earlier|different|wait|wrong|at|make it|another|move|push|late|early|pehle|baad|\d+)\b", msg):
             draft.pending = False
             draft.time = ""
             return answer("What time should I check instead? Please include AM or PM.")
         if draft.pending:
-            return answer("Say confirm booking to book, or cancel to start over.")
-        if msg in ("hi", "hello", "hey"):
-            return answer("Hi! I'm Ava. How can I help?")
+            return answer("Say confirm booking to book, or cancel to start over.", key="review")
+        if len(msg.split()) > 2:
+            return answer(dialogue.unresolved(turn.history, draft, msg))
         if draft.offered and not draft.time:
-            return answer("Which time works for you? I have " + ", ".join(draft.offered) + ".")
+            return answer("Which time works for you? I have " + ", ".join(draft.offered) + ".", key="slots")
         if draft.service and not draft.day:
-            return answer(f"What day works for your {draft.service}? I can also check the nearest slot.")
+            return answer(f"What day works for your {draft.service}? I can also check the nearest slot.", key="day")
         return answer(local_answer(msg)["answer"])
 
     draft.pending = False
+    draft.menu = []
+    draft.asking_budget = False
     previous = (draft.service, draft.day, draft.period)
     if services:
         service = service_key(services[0].replace("hair cut", "haircut"))
+        draft.hair_advice = draft.scalp_concern = draft.hygiene_question = False
         if draft.service and service != draft.service:
             draft.time = ""
         draft.service = service
@@ -211,7 +332,7 @@ def respond(turn: Turn):
     elif days:
         draft.nearest = False
     if not draft.service:
-        return answer("Which service would you like?")
+        return answer("Which service would you like?", key="service")
 
     def matching(slots):
         return [s for s in slots if (not draft.period or daypart(s) == draft.period)
@@ -228,16 +349,16 @@ def respond(turn: Turn):
                 draft.day = day
                 draft.offered = slots[:1]
                 return answer(f"My next {draft.service} opening is {day} at {slots[0]}. "
-                              "Say 'that one' or ask for another day.")
+                              "Say 'that one' or ask for another day.", key="one")
         return answer("I couldn't find a matching opening in the next 30 days. Try another time range.")
     if not draft.day:
-        return answer(f"What day works for your {draft.service}?")
+        return answer(f"What day works for your {draft.service}?", key="day")
     available = check_availability(draft.day, draft.service)
     slots = available["available_slots"]
     if not slots:
         draft.day = draft.time = ""
         draft.offered = []
-        return answer(available["message"])
+        return answer(available["message"], key="closed" if "Sundays" in available["message"] else "unavailable")
     if draft.period or draft.window:
         slots = matching(slots)
         if not slots:
@@ -253,7 +374,7 @@ def respond(turn: Turn):
                 or (choices[0] == "that one" and len(draft.offered) != 1)):
             draft.time = ""
             draft.offered = slots
-            return answer("Which time do you mean? I have " + ", ".join(slots) + ".")
+            return answer("Which time do you mean? I have " + ", ".join(slots) + ".", key="slots")
         # Resolve against the last list the caller heard, then recheck availability.
         draft.time = draft.offered[index]
     if draft.time not in slots:
@@ -261,11 +382,11 @@ def respond(turn: Turn):
         draft.time = ""
         draft.offered = slots
         if len(slots) == 1:
-            return answer(prefix + f"I have {slots[0]} on {draft.day}. Say 'that one' to choose it.")
-        return answer(prefix + f"On {draft.day}, I have " + ", ".join(slots) + ". What time works?")
+            return answer(prefix + f"I have {slots[0]} on {draft.day}. Say 'that one' to choose it.", key="one")
+        return answer(prefix + f"On {draft.day}, I have " + ", ".join(slots) + ". What time works?", key="slots")
     if not draft.name:
-        return answer(f"{draft.time} works. What first name should I use?")
+        return answer(f"{draft.time} works. What first name should I use?", key="name")
     draft.pending = True
     day = date.fromisoformat(draft.day).strftime("%A") + ", " + draft.day
     return answer(f"{draft.service.title()} for {draft.name}, {day} at {draft.time}. "
-                  "Say confirm booking, or cancel.")
+                  "Say confirm booking, or cancel.", key="review")

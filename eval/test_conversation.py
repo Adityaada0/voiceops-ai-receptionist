@@ -30,6 +30,46 @@ class VoiceTests(unittest.TestCase):
     def appointments(self):
         return self.client.get("/calendar/appointments").json()
 
+    def test_menu_and_range_clarification(self):
+        for endpoint in ("/chat", "/call/turn"):
+            draft = {}
+            def ask(message):
+                nonlocal draft
+                result = self.client.post(endpoint, json={"message": message, "draft": draft,
+                                                          "language": "auto"}).json()
+                draft = result["draft"]
+                return result
+            menu = ask("what kinda service do u provide")
+            for service in ("Haircut", "Hair Color", "Facial", "Manicure", "Hair Spa",
+                            "Bridal Package", "Beard Trim"):
+                self.assertIn(service, menu["reply"])
+            self.assertNotIn("/", menu["speech"])
+            self.assertIn("500 rupees for men and 800 rupees for women", menu["speech"])
+            detail = ask("which one 1000 to 3500 or 1000 and 3500 rs")
+            self.assertIn("1000 rupees to 3500 rupees", detail["speech"])
+            self.assertIn("range", detail["reply"])
+            repair = ask("what are u saying , when i asked about it")
+            self.assertIn("lowest", repair["reply"])
+            self.assertIn("facial", repair["reply"])
+            self.assertIn("UPI", ask("do you take cards")["reply"])
+            self.assertFalse(draft["service"])
+        self.assertFalse(self.appointments())
+
+    def test_price_questions_leave_booking_intact(self):
+        self.turn("haircut monday at 2 pm for Aman")
+        self.assertTrue(self.draft["pending"])
+        self.assertIn("for men", self.turn("how much is it"))
+        self.assertIn("separate prices", self.turn("is that a range"))
+        self.assertTrue(self.draft["pending"])
+        self.assertEqual(self.draft["time"], "2:00 PM")
+        self.assertFalse(self.appointments())
+
+    def test_spoken_menu_punctuation(self):
+        self.assertEqual(spoken("Rs. 1,000 - Rs. 3,500"), "1000 rupees to 3500 rupees")
+        self.assertEqual(spoken("Men/Women"), "Men and Women")
+        self.assertEqual(spoken("Haircut (Men/Women): Rs. 500 / Rs. 800"),
+                         "Haircuts cost 500 rupees for men and 800 rupees for women")
+
     def test_model_relative_search_requires_new_selection(self):
         for label, request, expected in [
             ("later", "something a little later", ["4:30 PM", "6:00 PM"]),
@@ -74,6 +114,126 @@ class VoiceTests(unittest.TestCase):
             self.turn("confirm booking")
             self.assertEqual(len(self.appointments()), 1)
             load.assert_not_called()
+
+    def test_mid_booking_faq_preserves_choices_and_pending_slot(self):
+        self.turn("haircut Monday")
+        with patch("tools.understanding._label") as infer:
+            for question, fact in [
+                ("Can I park my car there?", "basement"),
+                ("gaadi park kar sakta hu?", "basement"),
+                ("Where can I park?", "basement"),
+                ("Do you take cards?", "UPI"),
+                ("card chalega?", "UPI"),
+            ]:
+                before = self.draft
+                self.assertIn(fact, self.turn(question))
+                self.assertEqual(before, self.draft)
+            self.turn("second")
+            self.turn("Park")
+            self.assertEqual(self.draft["name"], "Park")
+            self.assertTrue(self.draft["pending"])
+            before = self.draft
+            self.assertIn("UPI", self.turn("Can I pay by card?"))
+            self.assertEqual(before, self.draft)
+            self.assertEqual(self.appointments(), [])
+            infer.assert_not_called()
+        self.turn("confirm booking")
+        self.assertEqual([a["time"] for a in self.appointments()], ["11:30 AM"])
+
+    def test_relative_feedback_replaces_pending_time(self):
+        for feedback, slots in [
+            ("That's too early for me", ["4:30 PM", "6:00 PM"]),
+            ("bahut jaldi hai", ["4:30 PM", "6:00 PM"]),
+            ("That is too late", ["10:00 AM", "11:30 AM"]),
+            ("bahut late hai", ["10:00 AM", "11:30 AM"]),
+        ]:
+            with self.subTest(feedback=feedback):
+                self.draft = {}
+                self.turn("haircut Monday at 2 pm for Aman")
+                with patch("tools.understanding._label") as infer:
+                    self.turn(feedback)
+                    infer.assert_not_called()
+                self.assertEqual(self.draft["offered"], slots)
+                self.assertEqual(self.draft["name"], "Aman")
+                self.assertFalse(self.draft["pending"])
+                self.turn("confirm booking")
+                self.assertEqual(self.appointments(), [])
+
+    def test_pause_faq_resume_then_confirm(self):
+        for hesitation in ("Hang on, I need to check with someone first",
+                           "Ruko, pehle ghar pe poochna hai", "not yet"):
+            with self.subTest(hesitation=hesitation):
+                self.draft = {}
+                self.turn("haircut Monday at 2 pm for Aman")
+                self.assertIn("resume", self.turn(hesitation))
+                self.assertFalse(self.draft["pending"])
+                self.assertEqual(self.draft["time"], "2:00 PM")
+                self.assertIn("basement", self.turn("Is there somewhere to leave my bike?"))
+                self.turn("confirm booking")
+                self.assertEqual(self.appointments(), [])
+                self.assertIn("Aman", self.turn("resume"))
+                self.assertTrue(self.draft["pending"])
+                self.assertEqual(self.appointments(), [])
+        self.turn("confirm booking")
+        self.assertEqual(len(self.appointments()), 1)
+
+    def test_resume_rechecks_slot_and_cancel_clears_pause(self):
+        self.turn("haircut Monday at 2 pm for Aman")
+        self.turn("give me a minute")
+        paused = self.draft
+        self.draft = {}
+        self.turn("haircut Monday at 2 pm for Priya")
+        self.turn("confirm booking")
+        self.draft = paused
+        self.assertIn("isn't available", self.turn("continue"))
+        self.assertFalse(self.draft["pending"])
+        self.turn("wait")
+        self.turn("cancel")
+        self.turn("resume")
+        self.assertFalse(self.draft["service"])
+        self.assertEqual([a["name"] for a in self.appointments()], ["Priya"])
+
+    def test_relative_time_needs_context(self):
+        for phrase in ("Could I come a little sooner?", "Isse thoda aur pehle aa sakta hu?"):
+            self.draft = {}
+            self.turn("haircut Monday at 2 pm for Riya")
+            self.turn(phrase)
+            self.assertEqual(self.draft["offered"], ["10:00 AM", "11:30 AM"])
+            self.assertFalse(self.draft["pending"])
+            self.assertEqual(self.draft["name"], "Riya")
+        self.draft = {}
+        self.turn("haircut")
+        self.turn("jaldi se jaldi kuch milega?")
+        self.assertEqual(len(self.draft["offered"]), 1)
+        self.assertFalse(self.draft["time"])
+
+    def test_context_classifier_only_suggests_grounded_actions(self):
+        self.turn("haircut Monday at 2 pm for Aman")
+        with patch("tools.understanding._label", return_value="pause") as model:
+            self.turn("I need to run this by my partner")
+            self.assertTrue(self.draft["paused"])
+            self.assertIn("selected", model.call_args.args[1])
+            self.assertNotIn("Aman", model.call_args.args[1])
+        self.turn("resume")
+        with patch("tools.understanding._label", return_value="payment"):
+            self.assertIn("UPI", self.turn("How can I settle the bill?"))
+        with patch("tools.understanding._label", return_value="confirm booking"):
+            self.turn("I could use some extra time to get there")
+            self.assertFalse(self.draft["pending"])
+            self.turn("confirm booking")
+        self.assertEqual(self.appointments(), [])
+
+    def test_paused_chat_never_confirms_before_resuming(self):
+        self.turn("haircut Monday at 2 pm for Aman")
+        self.turn("not yet")
+        for text in ("yes", "confirm booking", "4:30 pm", "card chalega?"):
+            response = self.client.post("/chat", json={"message": text, "draft": self.draft})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["draft"], self.draft)
+        self.assertFalse(self.appointments())
+        self.turn("aage badho")
+        self.assertTrue(self.draft["pending"])
+        self.assertFalse(self.appointments())
 
     def test_mixed_microphone_opt_in(self):
         with patch("tools.speech.available", return_value=True), patch(
@@ -294,6 +454,42 @@ class VoiceTests(unittest.TestCase):
         self.turn("actually Tuesday the second one")
         self.assertFalse(self.draft["time"])
         self.assertFalse(self.draft["pending"])
+
+    def test_replace_rejected_time(self):
+        for request in ("Not 2, make it 4:30 PM", "do nahi, 4:30 pm kar do",
+                        "not two pm make it four thirty pm"):
+            with self.subTest(request=request):
+                self.draft = {}
+                self.turn("haircut Monday at 2 pm for Aman")
+                day = self.draft["day"]
+                self.turn(request)
+                self.assertTrue(self.draft["pending"])
+                self.assertEqual(self.draft["time"], "4:30 PM")
+                self.assertEqual(self.draft["name"], "Aman")
+                self.assertEqual(self.draft["day"], day)
+                self.assertEqual(self.draft["service"], "haircut")
+                self.assertEqual(self.appointments(), [])
+        self.turn("confirm booking")
+        self.assertEqual([a["time"] for a in self.appointments()], ["4:30 PM"])
+
+    def test_replacement_checks_availability(self):
+        self.turn("haircut Monday at 2 pm for Aman")
+        self.turn("not 2, make it 9 pm")
+        self.assertIn("4:30 PM", self.draft["offered"])
+        self.assertFalse(self.draft["time"])
+        self.turn("confirm booking")
+        self.assertEqual(self.appointments(), [])
+
+    def test_unclear_or_cancelled_correction_cannot_book(self):
+        for request in ("nahi", "do cancel, 4:30 pm kar do", "not 2, make it 4",
+                        "not 2, make it 4:30 pm or 6 pm", "not 2, make it 4:30 pm, cancel"):
+            with self.subTest(request=request):
+                self.draft = {}
+                self.turn("haircut Monday at 2 pm for Aman")
+                self.turn(request)
+                self.assertFalse(self.draft["pending"])
+                self.turn("confirm booking")
+                self.assertEqual(self.appointments(), [])
 
     def test_cancellation(self):
         self.turn("Book a haircut for monday at two pm for Sam")
